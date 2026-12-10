@@ -1,0 +1,19 @@
+# HOW TO EDIT THIS FILE:
+# The "handy ruler" below makes it easier to edit a package description.
+# Line up the first '|' above the ':' following the base package name, and
+# the '|' on the right side marks the last column you can put a character in.
+# You must make exactly 11 lines for the formatting to be correct.  It's also
+# customary to leave one space after the ':' except on otherwise blank lines.
+
+       |-----handy-ruler------------------------------------------------------|
+xerotop: xerotop (gkrellm-style Wayland system monitor bar)
+xerotop:
+xerotop: A gkrellm-style, battery-conscious Wayland (wlroots/layer-shell)
+xerotop: system monitor bar in Rust + GTK4. Features CPU, memory, GPU, disk,
+xerotop: network, sensors, battery, volume, brightness, top processes,
+xerotop: uptime, weather, taskbar, and system tray. Preferences are a
+xerotop: separate Qt6 Widgets app that edits the bar over D-Bus.
+xerotop:
+xerotop: Requires GTK4, gtk4-layer-shell, Qt6, a wlroots compositor and a
+xerotop: Nerd Font for glyphs.
+xerotop: Homepage: https://github.com/LXXero/xerotop

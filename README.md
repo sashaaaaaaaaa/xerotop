@@ -98,6 +98,15 @@ desktop entries and icon; `make link` symlinks the build-tree binaries into
 `~/.local/bin` for development. The prefs app reads and writes the same
 `config.toml` and sends live edits to the running bar over D-Bus.
 
+On Slackware, `packaging/slackware/` contains a SlackBuild that packages the
+checkout it lives in (no source tarball or `.info` needed):
+
+```sh
+cd packaging/slackware
+./xerotop.SlackBuild
+sudo installpkg /tmp/xerotop-*.tgz
+```
+
 Requires GTK4, `gtk4-layer-shell`, a wlroots compositor (labwc, sway, …), and a
 **Nerd Font** for the glyphs — the default theme uses *FiraCode Nerd Font Mono*
 (`ttf-firacode-nerd`); without one the clock/sensor/weather/etc. icons render as

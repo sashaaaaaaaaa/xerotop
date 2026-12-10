@@ -1,0 +1,32 @@
+xerotop is a gkrellm-style, battery-conscious Wayland system monitor bar.
+
+The package contains both the GTK4 bar (`xerotop`) and the separate Qt6
+preferences app (`xerotop-prefs`) that live-edits the running bar over D-Bus.
+
+Requirements:
+- GTK4
+- gtk4-layer-shell
+- Qt6 (Widgets, DBus, Svg)
+- A wlroots-based compositor (labwc, sway, etc.)
+- A Nerd Font for glyphs (ttf-firacode-nerd recommended)
+
+Optional: brightnessctl for brightness control,
+pavucontrol or similar for the volume mixer action.
+
+This SlackBuild packages the checkout it lives in (packaging/slackware), so it
+does not need a source tarball or .info file:
+
+    cd packaging/slackware
+    ./xerotop.SlackBuild
+    sudo installpkg /tmp/xerotop-*.tgz
+
+Use another checkout or override the package version with:
+
+    SRC=/path/to/xerotop VERSION=20261210_abcdef1 ./xerotop.SlackBuild
+
+The GTK4, gtk4-layer-shell, Qt6, Rust, CMake and pkg-config packages are
+available from Slackware-current or SlackBuilds.org; they are not listed in the
+package metadata because they are stock build/runtime dependencies.
+
+The bar writes `~/.config/xerotop/config.toml`; `xerotop --prefs` launches the
+Qt preferences app.

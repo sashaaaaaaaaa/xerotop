@@ -120,9 +120,13 @@ filesystem theme → embedded → default.
 - Deps: `gtk4 gtk4-layer-shell ttf-firacode-nerd qt6-base qt6-svg`;
   makedeps add `git cargo cmake`; `brightnessctl` optdepend.
 - Rebuild/install: `cd packaging/aur && makepkg -sfi`.
+- `packaging/slackware/` packages the checkout it lives in (`SRC` defaults to
+  the repo root, no `.info`/tarball): `cd packaging/slackware &&
+  ./xerotop.SlackBuild`. It builds the bar with cargo and the Qt prefs app with
+  CMake, then installs both binaries in a normal `$PKG/usr` tree.
 
 ## Commits
 
 Clean, professional, conventional-style messages (`theme:`, `header:`, `prefs:`,
-`packaging:` …). No cutesy language in commits. End with:
-`Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`
+`packaging:` …). No cutesy language in commits. Do not add a model-specific
+co-author trailer unless the user asks for one.
