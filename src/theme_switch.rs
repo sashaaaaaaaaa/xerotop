@@ -166,6 +166,8 @@ fn apply(handle: &BarHandle, is_dark: bool) {
     } else if refresh.restyle {
         handle.restyle();
     }
+    handle.revision.set(handle.revision.get() + 1);
+    crate::dbus::emit_state(handle);
     prefs::theme_changed();
 }
 

@@ -36,6 +36,11 @@ pub struct BarHandle {
     /// Bumped on every `apply()`; the live scheduler breaks when it sees a newer
     /// generation, so stale timers from a previous layout stop on their next tick.
     generation: Rc<Cell<u64>>,
+    /// Config revision, bumped whenever the bar changes `cfg`/`theme` itself
+    /// (D-Bus `Apply`, automatic light/dark switch). The prefs app sends the
+    /// revision it was based on so a stale document is rejected instead of
+    /// silently reverting a change the bar made on its own.
+    pub revision: Rc<Cell<u64>>,
 }
 
 /// The layer-shell edges relative to a bar edge: (main, opposite, start, end).
@@ -307,6 +312,7 @@ pub fn build(app: &Application, cfg: Config) -> BarHandle {
         root: root.clone(),
         theme_css,
         generation: Rc::new(Cell::new(0)),
+        revision: Rc::new(Cell::new(0)),
     };
     handle.apply();
     // React to monitor hotplug: re-pin the bar when outputs change.
@@ -369,7 +375,11 @@ fn install_context_menu(handle: &BarHandle, root: &GtkBox) {
         let pop = popover.clone();
         prefs.connect_clicked(move |_| {
             pop.popdown();
-            crate::prefs::open(&h2);
+            // Prefer the separate Qt app; fall back to the in-process window
+            // until it is installed.
+            if !crate::spawn_prefs() {
+                crate::prefs::open(&h2);
+            }
         });
         let h3 = h.clone();
         let pop = popover.clone();
