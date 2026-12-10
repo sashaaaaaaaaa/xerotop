@@ -70,6 +70,14 @@ private:
     void patchBarOwned(const QString &barConfig);
     void setThemeText(const QString &text);
     QString resolvedTheme() const;
+
+    /// Text to hand to the bar. With `theme_switch.auto` on, the bar's active
+    /// theme wins over the configured one so an Apply cannot flip the palette.
+    QString applyConfigText() const;
+    /// Text to write on disk. With `theme_switch.auto` on, keep the configured
+    /// theme name instead of the auto-resolved one, and leave a sparse config
+    /// without a `theme` key sparse.
+    QString saveConfigText() const;
     QString fileStamp() const;
     static bool parseTable(const QString &text, toml::table *out);
 
@@ -80,6 +88,15 @@ private:
     QString m_originalText;
     QString m_loadedStamp;
     QString m_themeText;
+    /// Configured theme name (the file's `theme`, or a Theme-page pick), kept
+    /// apart from the bar's auto-resolved active theme below.
+    QString m_configuredTheme;
+    /// Active theme name reported by the bar's GetState/StateChanged.
+    QString m_activeTheme;
+    /// The loaded file mentions `theme`; used to avoid expanding sparse configs.
+    bool m_themeKeyPresent = false;
+    /// The user picked a theme explicitly, so Save should persist it.
+    bool m_themeChosen = false;
     QTabWidget *m_tabs = nullptr;
     QLabel *m_status = nullptr;
     QTimer m_timer;

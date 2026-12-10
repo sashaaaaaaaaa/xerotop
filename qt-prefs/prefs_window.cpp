@@ -79,10 +79,18 @@ void PrefsWindow::load() {
     }
     m_loadedStamp = fileStamp();
 
+    // Remember the configured theme separately: with `theme_switch.auto` on the
+    // bar rewrites the active name on every light/dark flip, but Save should
+    // still keep the name the user configured.
+    m_themeKeyPresent = m_doc.table().get("theme") != nullptr;
+    m_themeChosen = false;
+    m_configuredTheme = m_doc.getString("theme", QStringLiteral("default"));
+
     State state;
     m_live = m_client->ping() && m_client->getState(&state);
     if (m_live) {
         m_rev = state.rev;
+        m_activeTheme = state.themeName;
         setThemeText(state.theme);
         patchBarOwned(state.config);
         setStatus(tr("Live: changes apply to the running bar"));
@@ -97,6 +105,39 @@ void PrefsWindow::load() {
 QString PrefsWindow::resolvedTheme() const {
     const QString name = m_doc.getString("theme", QStringLiteral("default"));
     return qs(resolve_theme(name.toStdString()));
+}
+
+QString PrefsWindow::applyConfigText() const {
+    QString text = m_doc.text();
+    if (!m_doc.getBool("theme_switch.auto", false) || m_activeTheme.isEmpty())
+        return text;
+    if (m_doc.getString("theme") == m_activeTheme)
+        return text;
+
+    // Applying the configured name would make the bar flip to the other mode's
+    // palette until the portal sync runs; send the theme it is already using.
+    Document copy;
+    QString error;
+    if (!copy.parse(text, &error))
+        return text;
+    copy.setString("theme", m_activeTheme);
+    return copy.text();
+}
+
+QString PrefsWindow::saveConfigText() const {
+    QString text = m_doc.text();
+    if (!m_doc.getBool("theme_switch.auto", false))
+        return text;
+
+    Document copy;
+    QString error;
+    if (!copy.parse(text, &error))
+        return text;
+    if (m_themeKeyPresent || m_themeChosen)
+        copy.setString("theme", m_configuredTheme);
+    else
+        copy.erase("theme");
+    return copy.text();
 }
 
 void PrefsWindow::setThemeText(const QString &text) {
@@ -130,8 +171,8 @@ void PrefsWindow::patchBarOwned(const QString &barConfig) {
 
 void PrefsWindow::handleState(const QString &config, const QString &theme, const QString &name,
                               quint64 rev) {
-    Q_UNUSED(name)
     m_rev = rev;
+    m_activeTheme = name;
     // A theme edit that has not been applied yet wins over the bar's copy.
     if (!m_themeDirty)
         setThemeText(theme);
@@ -168,6 +209,12 @@ void PrefsWindow::selectTheme(const QString &name) {
     }
     m_doc.merge(patch);
 
+    // An explicit pick is what Save should keep, even while auto switching keeps
+    // rewriting the active theme in the document.
+    m_configuredTheme = name;
+    m_themeChosen = true;
+    m_activeTheme = name;
+
     setThemeText(qs(selection.theme_toml));
     m_themeDirty = true;
     // The config's `theme` key is part of the patch. Marking it dirty keeps a
@@ -200,6 +247,7 @@ void PrefsWindow::applyNow() {
         if (m_client->ping() && m_client->getState(&state)) {
             m_live = true;
             m_rev = state.rev;
+            m_activeTheme = state.themeName;
             if (!m_themeDirty)
                 setThemeText(state.theme);
         } else {
@@ -218,7 +266,7 @@ void PrefsWindow::applyNow() {
     for (int attempt = 0; attempt < 2; ++attempt) {
         QString error;
         quint64 newRev = 0;
-        if (m_client->apply(m_doc.text(), themeText, m_rev, &newRev, &error)) {
+        if (m_client->apply(applyConfigText(), themeText, m_rev, &newRev, &error)) {
             m_rev = newRev;
             m_themeText = themeText;
             m_dirty.clear();
@@ -236,6 +284,7 @@ void PrefsWindow::applyNow() {
             return;
         }
         m_rev = state.rev;
+        m_activeTheme = state.themeName;
         if (!m_themeDirty)
             setThemeText(state.theme);
         patchBarOwned(state.config);
@@ -263,8 +312,9 @@ void PrefsWindow::save() {
             return;
     }
 
+    const bool autoTheme = m_doc.getBool("theme_switch.auto", false);
     const SaveResult result =
-        save_config_text(m_originalText.toStdString(), m_doc.text().toStdString());
+        save_config_text(m_originalText.toStdString(), saveConfigText().toStdString());
     if (!result.ok) {
         setStatus(tr("Save failed: %1").arg(qs(result.error)));
         return;
@@ -277,6 +327,11 @@ void PrefsWindow::save() {
         m_originalText = QString::fromUtf8(file.readAll());
     m_loadedStamp = fileStamp();
     m_dirty.clear();
+    if (autoTheme)
+        m_themeKeyPresent = m_themeKeyPresent || m_themeChosen;
+    else
+        m_configuredTheme = m_doc.getString("theme", QStringLiteral("default"));
+    m_themeChosen = false;
     setStatus(tr("Saved to %1").arg(qs(result.path)));
 }
 
