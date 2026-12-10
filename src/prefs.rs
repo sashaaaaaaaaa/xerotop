@@ -22,6 +22,8 @@ use gtk::{
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use xerotop_common::sensors::SENSOR_COLORS;
+
 thread_local! {
     /// The single live prefs window, if open.
     static WINDOW: RefCell<Option<Window>> = const { RefCell::new(None) };
@@ -1200,11 +1202,10 @@ fn panel_row(handle: &BarHandle, list: &ListBox, i: usize, n: usize) -> GtkBox {
 // ---- Temp page -------------------------------------------------------------
 
 /// Default fill colors for newly-added sensors (cycled), matching the palette.
-const SENSOR_COLORS: [&str; 5] = ["#ff7366", "#c78cff", "#66ccff", "#66ff66", "#ffbf4d"];
 
 /// The auto-detected default sensor list (cpu/gpu/ssd + fan) as explicit entries.
 fn default_temp_sensors() -> Vec<TempSensor> {
-    crate::metrics::default_sensors()
+    xerotop_common::sensors::default_sensors()
         .into_iter()
         .map(|(chip, input, label, color)| TempSensor {
             chip,
@@ -1272,7 +1273,7 @@ fn temp_detail(handle: &BarHandle, i: usize) -> GtkBox {
     // Add row: an "average" pseudo-sensor plus every discovered sensor.
     let add_row = GtkBox::new(Orientation::Horizontal, 8);
     add_row.set_margin_top(8);
-    let discovered = crate::metrics::list_sensors();
+    let discovered = xerotop_common::sensors::list_sensors();
     // ids[0] is the special average row; the rest mirror `discovered`.
     let mut ids: Vec<(String, String, String)> = vec![(
         crate::panels::AVG_CHIP.to_string(),
@@ -1287,9 +1288,9 @@ fn temp_detail(handle: &BarHandle, i: usize) -> GtkBox {
             s.label.clone().unwrap_or_default(),
         ));
         let v = match s.kind {
-            crate::metrics::SensorKind::Temp => format!("{:.0}°", s.value),
-            crate::metrics::SensorKind::Fan => format!("{:.0}rpm", s.value),
-            crate::metrics::SensorKind::Voltage => format!("{:.2}V", s.value),
+            xerotop_common::sensors::SensorKind::Temp => format!("{:.0}°", s.value),
+            xerotop_common::sensors::SensorKind::Fan => format!("{:.0}rpm", s.value),
+            xerotop_common::sensors::SensorKind::Voltage => format!("{:.2}V", s.value),
         };
         labels.push(match &s.label {
             Some(l) => format!("{}/{} {l} ({v})", s.chip, s.input),

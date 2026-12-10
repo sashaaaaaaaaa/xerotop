@@ -30,6 +30,13 @@ public:
     /// Read-only array lookup (falls back to the defaults document).
     const toml::array *getArray(std::string_view path) const;
 
+    /// Writable array at `path`, seeded from the defaults document when the
+    /// file does not mention it yet. Editing layout/sensors materialises it.
+    toml::array *ensureArray(std::string_view path);
+
+    /// Drop a table key (used to restore an optional field to its default).
+    void erase(std::string_view path);
+
     /// Writable `panel` array, seeded from the defaults document when the file
     /// does not mention panels yet. Editing layout materialises the list.
     toml::array *panelArray();

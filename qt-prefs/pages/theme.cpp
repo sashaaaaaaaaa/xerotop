@@ -10,8 +10,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QPainter>
-#include <QPaintEvent>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
@@ -19,8 +17,11 @@
 #include <QStringList>
 #include <QVBoxLayout>
 
+#include <vector>
+
 #include "bindings.h"
 #include "prefs_window.h"
+#include "widgets.h"
 
 namespace xerotop {
 namespace {
@@ -31,55 +32,6 @@ QColor parseColor(const QString &value) {
 }
 
 } // namespace
-
-// ---- ColorSwatch -----------------------------------------------------------
-
-ColorSwatch::ColorSwatch(const QColor &color, QWidget *parent)
-    : QAbstractButton(parent), m_color(color) {
-    setCursor(Qt::PointingHandCursor);
-    setFocusPolicy(Qt::StrongFocus);
-    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    connect(this, &QAbstractButton::clicked, this, [this] { emit picked(m_color); });
-}
-
-void ColorSwatch::setColor(const QColor &color) {
-    if (m_color == color)
-        return;
-    m_color = color;
-    update();
-}
-
-QSize ColorSwatch::sizeHint() const {
-    return {44, 22};
-}
-
-void ColorSwatch::paintEvent(QPaintEvent *event) {
-    Q_UNUSED(event)
-    QPainter painter(this);
-    const QRect area = rect().adjusted(0, 0, -1, -1);
-
-    // Alpha checkerboard first, so the swatch stays truthful even for a colour
-    // an old theme still carries with alpha (the picker writes `#rrggbb`).
-    painter.save();
-    painter.setClipRect(area);
-    constexpr int cell = 5;
-    for (int y = area.top(); y <= area.bottom(); y += cell) {
-        for (int x = area.left(); x <= area.right(); x += cell) {
-            const bool odd = ((x - area.left()) / cell + (y - area.top()) / cell) % 2;
-            painter.fillRect(QRect(x, y, cell, cell),
-                             odd ? QColor(0x8a, 0x8a, 0x8a) : QColor(0xb8, 0xb8, 0xb8));
-        }
-    }
-    painter.restore();
-
-    painter.fillRect(area, m_color);
-    painter.setPen(palette().color(QPalette::Mid));
-    painter.drawRect(area);
-    if (hasFocus()) {
-        painter.setPen(palette().color(QPalette::Highlight));
-        painter.drawRect(area.adjusted(1, 1, -1, -1));
-    }
-}
 
 // ---- ThemePage -------------------------------------------------------------
 

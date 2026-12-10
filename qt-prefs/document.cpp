@@ -97,21 +97,53 @@ const toml::array *Document::getArray(std::string_view path) const {
     return nullptr;
 }
 
-toml::array *Document::panelArray() {
-    if (toml::node *node = m_table.get("panel")) {
-        if (node->is_array())
-            return node->as_array();
-        m_table.insert_or_assign("panel", toml::array{});
-        return m_table.get("panel")->as_array();
-    }
+toml::array *Document::ensureArray(std::string_view path) {
+    const QStringList parts = split(path);
+    if (parts.isEmpty())
+        return nullptr;
+    toml::table &table = parent(parts);
+    const std::string key = parts.last().toStdString();
+    if (toml::node *node = table.get(key); node && node->is_array())
+        return node->as_array();
     if (m_fallback) {
-        if (const toml::array *fallback = m_fallback->getArray("panel")) {
-            m_table.insert_or_assign("panel", *fallback);
-            return m_table.get("panel")->as_array();
+        if (const toml::node *fallback = m_fallback->lookup(path);
+            fallback && fallback->is_array()) {
+            table.insert_or_assign(key, *fallback->as_array());
+            return table.get(key)->as_array();
         }
     }
-    m_table.insert_or_assign("panel", toml::array{});
-    return m_table.get("panel")->as_array();
+    table.insert_or_assign(key, toml::array{});
+    return table.get(key)->as_array();
+}
+
+void Document::erase(std::string_view path) {
+    const QStringList parts = split(path);
+    if (parts.isEmpty())
+        return;
+
+    toml::node *node = &m_table;
+    for (qsizetype i = 0; i + 1 < parts.size(); ++i) {
+        const QString &part = parts.at(i);
+        if (node->is_table()) {
+            node = node->as_table()->get(part.toStdString());
+        } else if (node->is_array()) {
+            bool ok = false;
+            const int index = part.toInt(&ok);
+            if (!ok || index < 0)
+                return;
+            node = node->as_array()->get(static_cast<std::size_t>(index));
+        } else {
+            return;
+        }
+        if (!node)
+            return;
+    }
+    if (node->is_table())
+        node->as_table()->erase(parts.last().toStdString());
+}
+
+toml::array *Document::panelArray() {
+    return ensureArray("panel");
 }
 
 void Document::setString(std::string_view path, const QString &value) {
@@ -134,18 +166,82 @@ void Document::setBool(std::string_view path, bool value) {
     setNode(parts, toml::node_view<const toml::node>(toml::value<bool>(value)));
 }
 
+/// Walk to the table that holds the last path segment, creating intermediate
+/// containers as needed. Numeric segments index into arrays (so `panel.3.interval`
+/// and `temp.sensor.0.label` work). A missing container is seeded from the
+/// defaults document at that path when possible, so a sparse config gains the
+/// effective entry (with its `type`) rather than an empty table.
 toml::table &Document::parent(const QStringList &parts) {
-    toml::table *table = &m_table;
+    toml::node *node = &m_table;
+    QString prefix;
+
     for (qsizetype i = 0; i + 1 < parts.size(); ++i) {
-        const std::string key = parts.at(i).toStdString();
-        toml::node *node = table->get(key);
-        if (!node || !node->is_table()) {
-            table->insert_or_assign(key, toml::table{});
-            node = table->get(key);
+        const QString &part = parts.at(i);
+        if (!prefix.isEmpty())
+            prefix += QLatin1Char('.');
+        prefix += part;
+        const std::string key = part.toStdString();
+
+        if (node->is_table()) {
+            toml::table *table = node->as_table();
+            toml::node *child = table->get(key);
+            if (!child) {
+                if (m_fallback) {
+                    if (const toml::node *seed = m_fallback->lookup(prefix.toStdString()))
+                        table->insert_or_assign(key, toml::node_view<const toml::node>(*seed));
+                }
+                child = table->get(key);
+                if (!child) {
+                    table->insert_or_assign(key, toml::table{});
+                    child = table->get(key);
+                }
+            }
+            node = child;
+            continue;
         }
-        table = node->as_table();
+
+        if (!node->is_array())
+            break;
+        bool ok = false;
+        const int index = part.toInt(&ok);
+        if (!ok || index < 0)
+            break;
+        toml::array *array = node->as_array();
+        const auto slot = static_cast<std::size_t>(index);
+        toml::node *child = slot < array->size() ? array->get(slot) : nullptr;
+        if (!child || (!child->is_table() && !child->is_array())) {
+            bool seeded = false;
+            if (m_fallback) {
+                if (const toml::node *seed = m_fallback->lookup(prefix.toStdString())) {
+                    if (const toml::table *table = seed->as_table()) {
+                        if (slot < array->size())
+                            array->replace(array->begin() + static_cast<std::ptrdiff_t>(slot), *table);
+                        else
+                            array->push_back(*table);
+                        seeded = true;
+                    } else if (const toml::array *nested = seed->as_array()) {
+                        if (slot < array->size())
+                            array->replace(array->begin() + static_cast<std::ptrdiff_t>(slot),
+                                           *nested);
+                        else
+                            array->push_back(*nested);
+                        seeded = true;
+                    }
+                }
+            }
+            if (!seeded) {
+                if (slot < array->size())
+                    array->replace(array->begin() + static_cast<std::ptrdiff_t>(slot),
+                                   toml::table{});
+                else
+                    array->push_back(toml::table{});
+            }
+            child = array->get(slot);
+        }
+        node = child;
     }
-    return *table;
+
+    return node->is_table() ? *node->as_table() : m_table;
 }
 
 void Document::setNode(const QStringList &parts, toml::node_view<const toml::node> node) {

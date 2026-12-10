@@ -1,10 +1,7 @@
 #pragma once
 
-#include <QAbstractButton>
-#include <QColor>
 #include <QString>
 #include <QWidget>
-#include <vector>
 
 #include "page.h"
 
@@ -17,29 +14,8 @@ class QSpinBox;
 
 namespace xerotop {
 
+class ColorSwatch;
 class SliderRow;
-
-/// A colour swatch that is painted itself instead of being styled. Kvantum and
-/// Breeze re-style button backgrounds, which would make a styled button lie
-/// about the colour it represents; drawing the fill in `paintEvent` cannot.
-class ColorSwatch : public QAbstractButton {
-    Q_OBJECT
-public:
-    explicit ColorSwatch(const QColor &color, QWidget *parent = nullptr);
-
-    QColor color() const { return m_color; }
-    void setColor(const QColor &color);
-
-signals:
-    void picked(const QColor &color);
-
-protected:
-    void paintEvent(QPaintEvent *event) override;
-    QSize sizeHint() const override;
-
-private:
-    QColor m_color;
-};
 
 /// Fonts, palette, graph background and theme selection. Palette edits change
 /// the active theme document; a theme pick resolves a file through Rust and

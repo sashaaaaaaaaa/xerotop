@@ -11,7 +11,7 @@
 use std::fs;
 use std::path::Path;
 
-use xerotop_common::{config, panel_kinds, theme};
+use xerotop_common::{config, header, panel_kinds, sensors, theme};
 
 #[cxx::bridge(namespace = "xerotop")]
 mod ffi {
@@ -28,6 +28,39 @@ mod ffi {
         label: String,
         graph: bool,
         label_toggle: bool,
+    }
+
+    /// One curated header glyph (name for the picker, glyph to store).
+    struct GlyphInfo {
+        name: String,
+        glyph: String,
+    }
+
+    /// A header button as the editor displays it (slot in kebab-case).
+    struct HeaderButtonRow {
+        slot: String,
+        icon: String,
+        command: String,
+        color: String,
+    }
+
+    /// One configured/seedable sensor row in `temp.sensor`.
+    struct SensorRow {
+        chip: String,
+        input: String,
+        label: String,
+        color: String,
+        fan_max: f64,
+    }
+
+    /// A live hwmon sensor the add menu can offer.
+    struct DiscoveredSensor {
+        chip: String,
+        input: String,
+        label: String,
+        /// "temp", "fan" or "voltage".
+        kind: String,
+        value: f64,
     }
 
     /// A resolved theme plus the config keys it should stamp (only `theme`, and
@@ -68,6 +101,14 @@ mod ffi {
         fn select_theme(name: &str) -> ThemeSelection;
         fn color_fields() -> Vec<ColorField>;
         fn panel_kinds() -> Vec<PanelKindInfo>;
+        fn header_glyphs() -> Vec<GlyphInfo>;
+        fn default_glyph(command: &str) -> String;
+        fn header_menu_command() -> String;
+        fn default_header_buttons(lock_command: &str) -> Vec<HeaderButtonRow>;
+        fn default_sensor_rows() -> Vec<SensorRow>;
+        fn average_sensor_row() -> SensorRow;
+        fn sensor_colors() -> Vec<String>;
+        fn discovered_sensors() -> Vec<DiscoveredSensor>;
         fn config_file_path() -> String;
         fn backup_file_path() -> String;
         fn themes_dir_path() -> String;
@@ -178,6 +219,14 @@ fn merge_table(dst: &mut toml_edit::Table, old: &toml::Table, new: &toml::Table)
             _ if unchanged => {}
             _ => {
                 if let Some(mut item) = value_item(value) {
+                    // Replacing `key = []` with `[[key]]` blocks keeps the
+                    // value's key decor, whose trailing space would render as
+                    // `[[temp.sensor ]]`. Drop it.
+                    if item.is_array_of_tables()
+                        && let Some((mut key, _)) = dst.get_key_value_mut(key)
+                    {
+                        key.leaf_decor_mut().set_suffix("");
+                    }
                     match dst.get_mut(key) {
                         // Keep the key (and any comment above it); replace only
                         // the value's own representation.
@@ -383,6 +432,97 @@ pub fn panel_kinds() -> Vec<ffi::PanelKindInfo> {
         .collect()
 }
 
+pub fn header_glyphs() -> Vec<ffi::GlyphInfo> {
+    header::HEADER_GLYPHS
+        .iter()
+        .map(|(name, glyph)| ffi::GlyphInfo {
+            name: name.to_string(),
+            glyph: glyph.to_string(),
+        })
+        .collect()
+}
+
+pub fn default_glyph(command: &str) -> String {
+    header::default_glyph(command).to_string()
+}
+
+pub fn header_menu_command() -> String {
+    header::HEADER_MENU.to_string()
+}
+
+pub fn default_header_buttons(lock_command: &str) -> Vec<ffi::HeaderButtonRow> {
+    let actions = config::Actions {
+        lock: lock_command.to_string(),
+        ..config::Actions::default()
+    };
+    header::default_header_buttons(&actions)
+        .into_iter()
+        .map(|b| ffi::HeaderButtonRow {
+            slot: slot_name(b.slot).to_string(),
+            icon: b.icon,
+            command: b.command,
+            color: b.color,
+        })
+        .collect()
+}
+
+fn slot_name(slot: config::HeaderSlot) -> &'static str {
+    match slot {
+        config::HeaderSlot::TimeLeft => "time-left",
+        config::HeaderSlot::TimeRight => "time-right",
+        config::HeaderSlot::DateLeft => "date-left",
+        config::HeaderSlot::DateRight => "date-right",
+    }
+}
+
+pub fn default_sensor_rows() -> Vec<ffi::SensorRow> {
+    sensors::default_sensors()
+        .into_iter()
+        .map(|(chip, input, label, color)| ffi::SensorRow {
+            chip,
+            input,
+            label: label.to_string(),
+            color: color.to_string(),
+            fan_max: 0.0,
+        })
+        .collect()
+}
+
+pub fn average_sensor_row() -> ffi::SensorRow {
+    ffi::SensorRow {
+        chip: sensors::AVG_CHIP.to_string(),
+        input: String::new(),
+        label: "avg".to_string(),
+        color: sensors::SENSOR_COLORS[0].to_string(),
+        fan_max: 0.0,
+    }
+}
+
+pub fn sensor_colors() -> Vec<String> {
+    sensors::SENSOR_COLORS
+        .iter()
+        .map(|c| c.to_string())
+        .collect()
+}
+
+pub fn discovered_sensors() -> Vec<ffi::DiscoveredSensor> {
+    sensors::list_sensors()
+        .into_iter()
+        .map(|s| ffi::DiscoveredSensor {
+            chip: s.chip,
+            input: s.input,
+            label: s.label.unwrap_or_default(),
+            kind: match s.kind {
+                sensors::SensorKind::Temp => "temp",
+                sensors::SensorKind::Fan => "fan",
+                sensors::SensorKind::Voltage => "voltage",
+            }
+            .to_string(),
+            value: s.value,
+        })
+        .collect()
+}
+
 pub fn config_file_path() -> String {
     config::config_path().display().to_string()
 }
@@ -525,5 +665,26 @@ type = \"header\"
         let parsed: config::Config = toml::from_str(&merged).unwrap();
         let kinds: Vec<_> = parsed.panel.iter().map(|p| p.kind.as_str()).collect();
         assert_eq!(kinds, ["cpu", "header"]);
+    }
+
+    #[test]
+    fn empty_value_becoming_table_array_has_a_clean_header() {
+        let original = "\
+[temp]
+sensor = []
+";
+        let edited = "\
+[temp]
+
+[[temp.sensor]]
+chip = \"coretemp\"
+input = \"temp1\"
+";
+        let merged = merge_into_original(original, edited);
+        assert!(merged.contains("[[temp.sensor]]"), "{merged}");
+        assert!(!merged.contains("[[temp.sensor ]]"), "{merged}");
+        let parsed: config::Config = toml::from_str(&merged).unwrap();
+        assert_eq!(parsed.temp.sensors.len(), 1);
+        assert_eq!(parsed.temp.sensors[0].chip, "coretemp");
     }
 }

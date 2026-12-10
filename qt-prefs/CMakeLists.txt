@@ -61,6 +61,8 @@ add_executable(xerotop-prefs
     prefs_window.h
     bindings.cpp
     bindings.h
+    widgets.cpp
+    widgets.h
     pages/page.h
     pages/general.cpp
     pages/general.h
@@ -68,6 +70,13 @@ add_executable(xerotop-prefs
     pages/layout.h
     pages/theme.cpp
     pages/theme.h
+    pages/panels.cpp
+    pages/panels.h
+    pages/detail.cpp
+    pages/detail.h
+    pages/detail_helpers.cpp
+    pages/detail_helpers.h
+    pages/detail_sensors.cpp
     "${BRIDGE_HEADER}")
 
 target_include_directories(xerotop-prefs PRIVATE

@@ -274,14 +274,14 @@ pub struct TempSensor {
     pub chip: String,  // hwmon `name`, e.g. "k10temp"
     pub input: String, // "temp1" / "fan1"
     /// Display label; empty → derived from the chip/hwmon label.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
     /// Fill color (hex `#rrggbb`); empty → a default from the palette.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub color: String,
     /// Fan rows only: RPM mapped to a full level bar. 0 → default (FAN_MAX_RPM).
     /// Ignored for temperature rows (those scale 0..100 °C).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub fan_max: f64,
 }
 
@@ -341,7 +341,7 @@ pub struct HeaderButton {
     /// from [actions]); anything else is run as a shell command.
     pub command: String,
     /// Icon color (hex `#rrggbb`); empty → the default header/accent color.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub color: String,
 }
 
@@ -471,6 +471,9 @@ fn default_true() -> bool {
 }
 fn default_core() -> i32 {
     -1
+}
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
 }
 
 /// Accept either an integer or float for interval seconds.

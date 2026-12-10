@@ -91,58 +91,8 @@ pub fn set_header_buttons(buttons: Vec<HeaderButton>) {
     HEADER_CFG.with(|c| *c.borrow_mut() = buttons);
 }
 
-/// Sentinel command that opens the power popover (logout/reboot/shutdown).
-pub const HEADER_MENU: &str = "@menu";
-
-/// Curated Nerd Font glyphs offered in the Commands tab's glyph picker
-/// (label, glyph). Common things you'd bind to a header button.
-pub const HEADER_GLYPHS: &[(&str, &str)] = &[
-    ("power", "\u{f011}"),
-    ("lock", "\u{f023}"),
-    ("logout", "\u{f08b}"),
-    ("reboot", "\u{f021}"),
-    ("terminal", "\u{f489}"),
-    ("files", "\u{f07b}"),
-    ("browser", "\u{f0ac}"),
-    ("search", "\u{f002}"),
-    ("settings", "\u{f013}"),
-    ("home", "\u{f015}"),
-    ("music", "\u{f001}"),
-    ("camera", "\u{f030}"),
-    ("volume", "\u{f028}"),
-    ("brightness", "\u{f185}"),
-    ("calendar", "\u{f073}"),
-    ("keyboard", "\u{f11c}"),
-    ("display", "\u{f108}"),
-    ("bluetooth", "\u{f293}"),
-    ("wifi", "\u{f1eb}"),
-    ("bell", "\u{f0f3}"),
-];
-
-/// Best-guess glyph for a header command when its icon is left blank, so a
-/// button never renders empty. Matches the power popover and a few common
-/// commands by keyword.
-pub fn default_glyph(command: &str) -> &'static str {
-    let c = command.to_lowercase();
-    if command == HEADER_MENU || c.contains("poweroff") || c.contains("shutdown") {
-        "\u{f011}" // power
-    } else if c.contains("lock") {
-        "\u{f023}"
-    } else if c.contains("logout") || c.contains("terminate-session") {
-        "\u{f08b}"
-    } else if c.contains("reboot") {
-        "\u{f021}"
-    } else if c.contains("term")
-        || c.contains("foot")
-        || c.contains("kitty")
-        || c.contains("alacritty")
-        || c.contains("ghostty")
-    {
-        "\u{f489}" // terminal
-    } else {
-        "" // unknown / blank → no glyph (don't force a placeholder dot)
-    }
-}
+use xerotop_common::header::default_header_buttons;
+pub use xerotop_common::header::{HEADER_GLYPHS, HEADER_MENU, default_glyph};
 
 /// The current graph palette.
 fn pal() -> Palette {
@@ -2090,8 +2040,7 @@ fn hex_rgba(hex: &str) -> Rgba {
 
 use crate::metrics::{TempKey, TempReq, TempSnapshot};
 
-/// Sentinel chip name for the averaging row.
-pub const AVG_CHIP: &str = "@avg";
+pub use xerotop_common::sensors::AVG_CHIP;
 
 #[derive(Clone, Copy, PartialEq)]
 enum RowKind {
@@ -2570,25 +2519,6 @@ fn set_clock_date(row: &GtkBox, fmt: &str) {
         }
         row.append(&l);
     }
-}
-
-/// The default header buttons (power-menu left of time, lock right of time),
-/// used when nothing is configured.
-fn default_header_buttons(actions: &Actions) -> Vec<HeaderButton> {
-    vec![
-        HeaderButton {
-            slot: HeaderSlot::TimeLeft,
-            icon: "\u{f011}".into(), // power
-            command: HEADER_MENU.into(),
-            color: "#5fd75f".into(), // green
-        },
-        HeaderButton {
-            slot: HeaderSlot::TimeRight,
-            icon: "\u{f023}".into(), // lock
-            command: actions.lock.clone(),
-            color: "#d4af37".into(), // brass
-        },
-    ]
 }
 
 /// Build one header icon button. `command` "@menu" opens the power popover

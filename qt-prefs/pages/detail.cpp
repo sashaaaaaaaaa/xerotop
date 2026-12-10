@@ -1,0 +1,649 @@
+#include "detail.h"
+
+#include <QCheckBox>
+#include <QColorDialog>
+#include <QComboBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QVBoxLayout>
+#include <QVector>
+
+#include <algorithm>
+#include <memory>
+#include <utility>
+
+#include "bindings.h"
+#include "detail_helpers.h"
+#include "prefs_window.h"
+#include "widgets.h"
+
+namespace xerotop {
+namespace {
+
+// ---- header slot rows ------------------------------------------------------
+
+struct HeaderSlotRow {
+    QString slot;
+    QString icon;
+    QString command;
+    QString color;
+};
+
+QString tableString(const toml::table &table, const char *key, const QString &fallback = {}) {
+    if (const toml::node *node = table.get(key)) {
+        if (const auto value = node->value<std::string>())
+            return QString::fromStdString(*value);
+    }
+    return fallback;
+}
+
+const QVector<QPair<QString, QString>> &headerSlots() {
+    static const QVector<QPair<QString, QString>> names = {
+        {QStringLiteral("time-left"), QObject::tr("time ◀")},
+        {QStringLiteral("time-right"), QObject::tr("time ▶")},
+        {QStringLiteral("date-left"), QObject::tr("date ◀")},
+        {QStringLiteral("date-right"), QObject::tr("date ▶")},
+    };
+    return names;
+}
+
+QVector<HeaderSlotRow> loadHeaderRows(PrefsWindow *window) {
+    QVector<HeaderSlotRow> rows;
+    if (const toml::array *array = window->doc().getArray("header_button")) {
+        for (const toml::node &node : *array) {
+            const toml::table *table = node.as_table();
+            if (!table)
+                continue;
+            HeaderSlotRow row;
+            row.slot = tableString(*table, "slot");
+            row.icon = tableString(*table, "icon");
+            row.command = tableString(*table, "command");
+            row.color = tableString(*table, "color");
+            if (!row.slot.isEmpty())
+                rows.push_back(row);
+        }
+    }
+
+    if (rows.isEmpty()) {
+        // Show what the bar is actually rendering: the two built-in buttons.
+        const QString lock =
+            window->doc().getString("actions.lock", QStringLiteral("loginctl lock-session"));
+        for (const HeaderButtonRow &button : default_header_buttons(lock.toStdString()))
+            rows.push_back({qs(button.slot), qs(button.icon), qs(button.command),
+                            qs(button.color)});
+    }
+
+    // The editor always shows all four slots; empty ones write nothing.
+    for (const auto &[slot, label] : headerSlots()) {
+        Q_UNUSED(label)
+        const bool present = std::any_of(rows.cbegin(), rows.cend(),
+                                         [&slot](const HeaderSlotRow &row) {
+                                             return row.slot == slot;
+                                         });
+        if (!present)
+            rows.push_back({slot, {}, {}, {}});
+    }
+    return rows;
+}
+
+void writeHeaderRows(PrefsWindow *window, const QVector<HeaderSlotRow> &rows) {
+    toml::array *array = window->doc().ensureArray("header_button");
+    array->clear();
+    for (const HeaderSlotRow &row : rows) {
+        // A slot with neither glyph nor command is disabled (the bar then
+        // renders nothing there), so don't persist an empty entry.
+        if (row.icon.isEmpty() && row.command.isEmpty())
+            continue;
+        toml::table table;
+        table.insert("slot", row.slot.toStdString());
+        table.insert("icon", row.icon.toStdString());
+        table.insert("command", row.command.toStdString());
+        if (!row.color.isEmpty())
+            table.insert("color", row.color.toStdString());
+        array->push_back(std::move(table));
+    }
+    window->markDirty(QStringLiteral("header_button"));
+}
+
+int rowForSlot(const QVector<HeaderSlotRow> &rows, const QString &slot) {
+    for (int i = 0; i < rows.size(); ++i) {
+        if (rows[i].slot == slot)
+            return i;
+    }
+    return -1;
+}
+
+QWidget *headerSlotRow(PrefsWindow *window, const std::shared_ptr<QVector<HeaderSlotRow>> &rows,
+                       const QString &slot) {
+    const int index = rowForSlot(*rows, slot);
+    HeaderSlotRow current = index >= 0 ? rows->at(index) : HeaderSlotRow{slot, {}, {}, {}};
+
+    auto *row = new QWidget;
+    auto *layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(6);
+
+    auto *picker = new HeaderGlyphPicker(
+        window->themeDoc().getString("font_family",
+                                     QStringLiteral("FiraCode Nerd Font Mono")));
+    // An empty stored icon renders as the command's default glyph, so show that
+    // effective icon (the stored value stays empty until the user picks one).
+    const QString effectiveIcon = current.icon.isEmpty()
+                                      ? qs(default_glyph(current.command.toStdString()))
+                                      : current.icon;
+    picker->setGlyph(effectiveIcon);
+
+    auto *command = new QLineEdit;
+    command->setText(current.command);
+    command->setPlaceholderText(QObject::tr("command, or @menu, or blank"));
+
+    auto *swatch = new ColorSwatch(QColor(current.color.isEmpty() ? QStringLiteral("#99aabb")
+                                                                 : current.color));
+
+    layout->addWidget(picker, 1);
+    layout->addWidget(command, 2);
+    layout->addWidget(swatch);
+
+    auto store = [window, rows, picker, command, swatch, slot] {
+        const int i = rowForSlot(*rows, slot);
+        if (i < 0)
+            return;
+        HeaderSlotRow &row = (*rows)[i];
+        row.icon = picker->glyph();
+        row.command = command->text();
+        row.color = swatch->color().name(QColor::HexRgb);
+        writeHeaderRows(window, *rows);
+    };
+
+    QObject::connect(picker, &HeaderGlyphPicker::glyphChanged, row, [store](const QString &) {
+        store();
+    });
+    QObject::connect(command, &QLineEdit::editingFinished, row, store);
+    QObject::connect(swatch, &ColorSwatch::picked, row, [store, swatch](const QColor &color) {
+        const QColor chosen = QColorDialog::getColor(color, swatch, QObject::tr("Icon colour"));
+        if (!chosen.isValid())
+            return;
+        swatch->setColor(chosen);
+        store();
+    });
+
+    return row;
+}
+
+// ---- detail builders -------------------------------------------------------
+
+QWidget *headerDetail(PrefsWindow *window, int index) {
+    QFormLayout *form = nullptr;
+    QWidget *content = detailContainer(&form);
+
+    addLineEdit(form, QObject::tr("Time format"),
+                window->doc().getString(panelPath(index, QStringLiteral("time_format")).toStdString()),
+                QStringLiteral("%I:%M %p"),
+                [window, index](const QString &value) {
+                    const QString path = panelPath(index, QStringLiteral("time_format"));
+                    if (value.trimmed().isEmpty())
+                        window->doc().erase(path.toStdString());
+                    else
+                        window->doc().setString(path.toStdString(), value);
+                    window->markDirty(QStringLiteral("panel"));
+                });
+
+    addLineEdit(form, QObject::tr("Date format"),
+                window->doc().getString(panelPath(index, QStringLiteral("date_format")).toStdString()),
+                QStringLiteral("%a %d %b"),
+                [window, index](const QString &value) {
+                    const QString path = panelPath(index, QStringLiteral("date_format"));
+                    if (value.trimmed().isEmpty())
+                        window->doc().erase(path.toStdString());
+                    else
+                        window->doc().setString(path.toStdString(), value);
+                    window->markDirty(QStringLiteral("panel"));
+                });
+
+    const QString hostPath = panelPath(index, QStringLiteral("show_hostname"));
+    const bool showHost = window->doc().getBool(hostPath.toStdString(), false);
+    auto *hostCheck = addCheck(form, QObject::tr("Show hostname"), showHost,
+                               [window, hostPath](bool on) {
+                                   window->doc().setBool(hostPath.toStdString(), on);
+                                   window->markDirty(QStringLiteral("panel"));
+                               });
+    auto *shortCheck = addCheck(
+        form, QObject::tr("Short name"),
+        window->doc().getBool(panelPath(index, QStringLiteral("short_hostname")).toStdString(), false),
+        [window, index](bool on) {
+            window->doc().setBool(
+                panelPath(index, QStringLiteral("short_hostname")).toStdString(), on);
+            window->markDirty(QStringLiteral("panel"));
+        });
+    auto *hostFont = addCombo(
+        form, QObject::tr("Font size"),
+        {{QObject::tr("Small"), "small"}, {QObject::tr("Medium"), "medium"},
+         {QObject::tr("Large"), "large"}},
+        window->doc().getString(panelPath(index, QStringLiteral("hostname_font")).toStdString(),
+                                QStringLiteral("small")),
+        [window, index](const QString &value) {
+            window->doc().setString(
+                panelPath(index, QStringLiteral("hostname_font")).toStdString(), value);
+            window->markDirty(QStringLiteral("panel"));
+        });
+    auto *hostColor = addCombo(
+        form, QObject::tr("Colour"),
+        {{QObject::tr("Muted"), "muted"}, {QObject::tr("Label"), "label"},
+         {QObject::tr("Value"), "value"}},
+        window->doc().getString(panelPath(index, QStringLiteral("hostname_color")).toStdString(),
+                                QStringLiteral("muted")),
+        [window, index](const QString &value) {
+            window->doc().setString(
+                panelPath(index, QStringLiteral("hostname_color")).toStdString(), value);
+            window->markDirty(QStringLiteral("panel"));
+        });
+
+    auto setHostRows = [form, shortCheck, hostFont, hostColor](bool on) {
+        form->setRowVisible(shortCheck, on);
+        form->setRowVisible(hostFont, on);
+        form->setRowVisible(hostColor, on);
+    };
+    setHostRows(showHost);
+    QObject::connect(hostCheck, &QCheckBox::toggled, content, setHostRows);
+
+    const QString kernelPath = panelPath(index, QStringLiteral("show_kernel"));
+    const bool showKernel = window->doc().getBool(kernelPath.toStdString(), false);
+    auto *kernelCheck = addCheck(form, QObject::tr("Show kernel"), showKernel,
+                                 [window, kernelPath](bool on) {
+                                     window->doc().setBool(kernelPath.toStdString(), on);
+                                     window->markDirty(QStringLiteral("panel"));
+                                 });
+    auto *kernelFormat = addCombo(
+        form, QObject::tr("Kernel format"),
+        {{QObject::tr("OS + full version"), "os-full"},
+         {QObject::tr("OS + short version"), "os-short"},
+         {QObject::tr("OS only"), "os-only"},
+         {QObject::tr("Full version"), "full"},
+         {QObject::tr("Short version"), "short"}},
+        window->doc().getString(panelPath(index, QStringLiteral("kernel_format")).toStdString(),
+                                QStringLiteral("os-full")),
+        [window, index](const QString &value) {
+            window->doc().setString(
+                panelPath(index, QStringLiteral("kernel_format")).toStdString(), value);
+            window->markDirty(QStringLiteral("panel"));
+        });
+    auto *kernelFont = addCombo(
+        form, QObject::tr("Kernel font"),
+        {{QObject::tr("Small"), "small"}, {QObject::tr("Medium"), "medium"},
+         {QObject::tr("Large"), "large"}},
+        window->doc().getString(panelPath(index, QStringLiteral("kernel_font")).toStdString(),
+                                QStringLiteral("small")),
+        [window, index](const QString &value) {
+            window->doc().setString(
+                panelPath(index, QStringLiteral("kernel_font")).toStdString(), value);
+            window->markDirty(QStringLiteral("panel"));
+        });
+    auto *kernelColor = addCombo(
+        form, QObject::tr("Kernel colour"),
+        {{QObject::tr("Muted"), "muted"}, {QObject::tr("Label"), "label"},
+         {QObject::tr("Value"), "value"}},
+        window->doc().getString(panelPath(index, QStringLiteral("kernel_color")).toStdString(),
+                                QStringLiteral("muted")),
+        [window, index](const QString &value) {
+            window->doc().setString(
+                panelPath(index, QStringLiteral("kernel_color")).toStdString(), value);
+            window->markDirty(QStringLiteral("panel"));
+        });
+
+    auto setKernelRows = [form, kernelFormat, kernelFont, kernelColor](bool on) {
+        form->setRowVisible(kernelFormat, on);
+        form->setRowVisible(kernelFont, on);
+        form->setRowVisible(kernelColor, on);
+    };
+    setKernelRows(showKernel);
+    QObject::connect(kernelCheck, &QCheckBox::toggled, content, setKernelRows);
+
+    addCheck(form, QObject::tr("Host/kernel above clock"),
+             window->doc().getBool(panelPath(index, QStringLiteral("host_above_clock")).toStdString(),
+                                   false),
+             [window, index](bool on) {
+                 window->doc().setBool(
+                     panelPath(index, QStringLiteral("host_above_clock")).toStdString(), on);
+                 window->markDirty(QStringLiteral("panel"));
+             });
+
+    addSection(form,
+               QObject::tr("Icons — a glyph + command per slot. '@menu' = power popover; "
+                           "blank = none."));
+    auto rows = std::make_shared<QVector<HeaderSlotRow>>(loadHeaderRows(window));
+    for (const auto &[slot, label] : headerSlots())
+        form->addRow(label, headerSlotRow(window, rows, slot));
+
+    addSection(form, QObject::tr("Power-menu commands (run by the @menu popover)"));
+    const struct {
+        const char *key;
+        QString label;
+        const char *fallback;
+    } commands[] = {
+        {"lock", QObject::tr("Lock"), "loginctl lock-session"},
+        {"logout", QObject::tr("Logout"), "loginctl terminate-session \"$XDG_SESSION_ID\""},
+        {"reboot", QObject::tr("Reboot"), "systemctl reboot"},
+        {"shutdown", QObject::tr("Shutdown"), "systemctl poweroff"},
+    };
+    for (const auto &command : commands) {
+        const QString path = QStringLiteral("actions.") + QLatin1String(command.key);
+        addLineEdit(
+            form, command.label,
+            window->doc().getString(path.toStdString(), QString::fromUtf8(command.fallback)), {},
+            [window, path](const QString &value) {
+                window->doc().setString(path.toStdString(), value);
+                window->markDirty(QStringLiteral("actions"));
+            });
+    }
+
+    return content;
+}
+
+QWidget *clockDetail(PrefsWindow *window, int index) {
+    QFormLayout *form = nullptr;
+    QWidget *content = detailContainer(&form);
+
+    addLineEdit(form, QObject::tr("Time format"),
+                window->doc().getString(panelPath(index, QStringLiteral("time_format")).toStdString()),
+                QStringLiteral("%I:%M %p"),
+                [window, index](const QString &value) {
+                    const QString path = panelPath(index, QStringLiteral("time_format"));
+                    if (value.trimmed().isEmpty())
+                        window->doc().erase(path.toStdString());
+                    else
+                        window->doc().setString(path.toStdString(), value);
+                    window->markDirty(QStringLiteral("panel"));
+                });
+
+    addLineEdit(form, QObject::tr("Date format"),
+                window->doc().getString(panelPath(index, QStringLiteral("date_format")).toStdString()),
+                QStringLiteral("%a %d %b"),
+                [window, index](const QString &value) {
+                    const QString path = panelPath(index, QStringLiteral("date_format"));
+                    if (value.trimmed().isEmpty())
+                        window->doc().erase(path.toStdString());
+                    else
+                        window->doc().setString(path.toStdString(), value);
+                    window->markDirty(QStringLiteral("panel"));
+                });
+
+    return content;
+}
+
+QWidget *weatherDetail(PrefsWindow *window) {
+    QFormLayout *form = nullptr;
+    QWidget *content = detailContainer(&form);
+
+    addLineEdit(form, QObject::tr("Location"),
+                window->doc().getString("weather.location"), QStringLiteral("city or lat,lon — blank = auto by IP"),
+                [window](const QString &value) {
+                    window->doc().setString("weather.location", value);
+                    window->markDirty(QStringLiteral("weather"));
+                });
+
+    addCombo(form, QObject::tr("Units"),
+             {{QObject::tr("Auto"), "auto"}, {QObject::tr("°C"), "c"}, {QObject::tr("°F"), "f"}},
+             window->doc().getString("weather.units", QStringLiteral("auto")),
+             [window](const QString &value) {
+                 window->doc().setString("weather.units", value);
+                 window->markDirty(QStringLiteral("weather"));
+             });
+
+    addDoubleSpin(form, QObject::tr("Refresh"), window->doc().getDouble("weather.interval_min", 30.0),
+                  5.0, 240.0, 5.0, 0, QObject::tr(" min"), [window](double value) {
+                      window->doc().setDouble("weather.interval_min", value);
+                      window->markDirty(QStringLiteral("weather"));
+                  });
+
+    addCheck(form, QObject::tr("Show condition text (else icon + temp only; report on hover)"),
+             window->doc().getBool("weather.show_condition", false), [window](bool on) {
+                 window->doc().setBool("weather.show_condition", on);
+                 window->markDirty(QStringLiteral("weather"));
+             });
+
+    return content;
+}
+
+QWidget *mailDetail(PrefsWindow *window) {
+    QFormLayout *form = nullptr;
+    QWidget *content = detailContainer(&form);
+
+    addLineEdit(form, QObject::tr("Maildir"), window->doc().getString("mail.dir"),
+                QStringLiteral("maildir root — blank = ~/.maildir"), [window](const QString &value) {
+                    window->doc().setString("mail.dir", value);
+                    window->markDirty(QStringLiteral("mail"));
+                });
+    addLineEdit(form, QObject::tr("Click command"), window->doc().getString("mail.command"),
+                QStringLiteral("command run on click"), [window](const QString &value) {
+                    window->doc().setString("mail.command", value);
+                    window->markDirty(QStringLiteral("mail"));
+                });
+    addDoubleSpin(form, QObject::tr("Recount every"),
+                  window->doc().getDouble("mail.interval_s", 15.0), 1.0, 600.0, 1.0, 0,
+                  QObject::tr(" s"), [window](double value) {
+                      window->doc().setDouble("mail.interval_s", value);
+                      window->markDirty(QStringLiteral("mail"));
+                  });
+
+    return content;
+}
+
+QWidget *trayDetail(PrefsWindow *window) {
+    QFormLayout *form = nullptr;
+    QWidget *content = detailContainer(&form);
+
+    addSpin(form, QObject::tr("Icons per row"), static_cast<int>(window->doc().getInt("tray.columns", 8)),
+            1, 32, {}, [window](int value) {
+                window->doc().setInt("tray.columns", value);
+                window->markDirty(QStringLiteral("tray"));
+            });
+    addSpin(form, QObject::tr("Icon size"), static_cast<int>(window->doc().getInt("tray.icon_size", 18)),
+            8, 64, QObject::tr(" px"), [window](int value) {
+                window->doc().setInt("tray.icon_size", value);
+                window->markDirty(QStringLiteral("tray"));
+            });
+
+    return content;
+}
+
+QWidget *tasksDetail(PrefsWindow *window, int index) {
+    QFormLayout *form = nullptr;
+    QWidget *content = detailContainer(&form);
+
+    addShowLabelRow(window, form, index);
+
+    const QString iconsPath = panelPath(index, QStringLiteral("icons_only"));
+    const bool iconsOnly = window->doc().getBool(iconsPath.toStdString(), false);
+    auto *iconsCheck =
+        addCheck(form, QObject::tr("Icons only (dock-style grid, titles on hover)"), iconsOnly,
+                 [window, iconsPath](bool on) {
+                     window->doc().setBool(iconsPath.toStdString(), on);
+                     window->markDirty(QStringLiteral("panel"));
+                 });
+
+    const QString columnsPath = panelPath(index, QStringLiteral("columns"));
+    auto *columns = addSpin(form, QObject::tr("Icons per row"),
+                            static_cast<int>(window->doc().getInt(columnsPath.toStdString(), 1)), 1,
+                            32, {}, [window, columnsPath](int value) {
+                                window->doc().setInt(columnsPath.toStdString(), value);
+                                window->markDirty(QStringLiteral("panel"));
+                            });
+    columns->setEnabled(iconsOnly);
+    QObject::connect(iconsCheck, &QCheckBox::toggled, columns, &QWidget::setEnabled);
+
+    const QString sizePath = panelPath(index, QStringLiteral("icon_size"));
+    addSpin(form, QObject::tr("Icon size"),
+            static_cast<int>(window->doc().getInt(sizePath.toStdString(), 16)), 8, 64,
+            QObject::tr(" px"), [window, sizePath](int value) {
+                window->doc().setInt(sizePath.toStdString(), value);
+                window->markDirty(QStringLiteral("panel"));
+            });
+
+    return content;
+}
+
+QWidget *volumeDetail(PrefsWindow *window, int index) {
+    QFormLayout *form = nullptr;
+    QWidget *content = detailContainer(&form);
+
+    addIntervalRow(window, form, index);
+
+    const QString stepPath = panelPath(index, QStringLiteral("scroll_step"));
+    addDoubleSpin(form, QObject::tr("Scroll step"),
+                  window->doc().getDouble(stepPath.toStdString(), 2.0), 0.5, 50.0, 0.5, 1,
+                  QStringLiteral(" %"), [window, stepPath](double value) {
+                      window->doc().setDouble(stepPath.toStdString(), value);
+                      window->markDirty(QStringLiteral("panel"));
+                  });
+
+    addLineEdit(form, QObject::tr("Right-click mixer"), window->doc().getString("actions.mixer"),
+                QStringLiteral("command launched when the meter is right-clicked"),
+                [window](const QString &value) {
+                    window->doc().setString("actions.mixer", value);
+                    window->markDirty(QStringLiteral("actions"));
+                });
+
+    return content;
+}
+
+QWidget *brightnessDetail(PrefsWindow *window, int index) {
+    QFormLayout *form = nullptr;
+    QWidget *content = detailContainer(&form);
+
+    addIntervalRow(window, form, index);
+
+    const QString stepPath = panelPath(index, QStringLiteral("scroll_step"));
+    addDoubleSpin(form, QObject::tr("Scroll step"),
+                  window->doc().getDouble(stepPath.toStdString(), 5.0), 0.5, 50.0, 0.5, 1,
+                  QStringLiteral(" %"), [window, stepPath](double value) {
+                      window->doc().setDouble(stepPath.toStdString(), value);
+                      window->markDirty(QStringLiteral("panel"));
+                  });
+
+    return content;
+}
+
+QWidget *topDetail(PrefsWindow *window, int index) {
+    QFormLayout *form = nullptr;
+    QWidget *content = detailContainer(&form);
+
+    addIntervalRow(window, form, index);
+    addShowLabelRow(window, form, index);
+
+    const QString countPath = panelPath(index, QStringLiteral("count"));
+    addSpin(form, QObject::tr("Processes shown"),
+            static_cast<int>(window->doc().getInt(countPath.toStdString(), 5)), 1, 20, {},
+            [window, countPath](int value) {
+                window->doc().setInt(countPath.toStdString(), value);
+                window->markDirty(QStringLiteral("panel"));
+            });
+
+    if (barIsHorizontal(window)) {
+        const QString columnsPath = panelPath(index, QStringLiteral("columns"));
+        addSpin(form, QObject::tr("Items per column"),
+                static_cast<int>(window->doc().getInt(columnsPath.toStdString(), 1)), 1, 20, {},
+                [window, columnsPath](int value) {
+                    window->doc().setInt(columnsPath.toStdString(), value);
+                    window->markDirty(QStringLiteral("panel"));
+                });
+    }
+
+    return content;
+}
+
+QWidget *genericDetail(PrefsWindow *window, int index, const QString &kind) {
+    QFormLayout *form = nullptr;
+    QWidget *content = detailContainer(&form);
+
+    addIntervalRow(window, form, index);
+    if (kindHasLabelToggle(kind))
+        addShowLabelRow(window, form, index);
+    if (kindHasGraph(kind))
+        addGraphRows(window, form, index, 24);
+
+    if (kind == QLatin1String("net")) {
+        const QString path = panelPath(index, QStringLiteral("human_readable"));
+        addCheck(form, QObject::tr("Human-readable (K→M/G once raw exceeds 4 digits)"),
+                 window->doc().getBool(path.toStdString(), true), [window, path](bool on) {
+                     window->doc().setBool(path.toStdString(), on);
+                     window->markDirty(QStringLiteral("panel"));
+                 });
+    } else if (kind == QLatin1String("disk")) {
+        addCheck(form, QObject::tr("Show capacity (usage bar + used/total)"),
+                 window->doc().getBool(
+                     panelPath(index, QStringLiteral("show_capacity")).toStdString(), true),
+                 [window, index](bool on) {
+                     window->doc().setBool(
+                         panelPath(index, QStringLiteral("show_capacity")).toStdString(), on);
+                     window->markDirty(QStringLiteral("panel"));
+                 });
+        addCheck(form, QObject::tr("Show R/W rate"),
+                 window->doc().getBool(
+                     panelPath(index, QStringLiteral("show_disk_total")).toStdString(), false),
+                 [window, index](bool on) {
+                     window->doc().setBool(
+                         panelPath(index, QStringLiteral("show_disk_total")).toStdString(), on);
+                     window->markDirty(QStringLiteral("panel"));
+                 });
+    } else if (kind == QLatin1String("cpu")) {
+        const QString path = panelPath(index, QStringLiteral("core"));
+        addSpin(form, QObject::tr("Core (-1 = all, 0 = CPU0, 1 = CPU1, …)"),
+                static_cast<int>(window->doc().getInt(path.toStdString(), -1)), -1, 255, {},
+                [window, path](int value) {
+                    window->doc().setInt(path.toStdString(), value);
+                    window->markDirty(QStringLiteral("panel"));
+                });
+    } else if (kind == QLatin1String("uptime")) {
+        addCheck(form, QObject::tr("Show load averages (1 / 5 / 15 min)"),
+                 window->doc().getBool(
+                     panelPath(index, QStringLiteral("show_load")).toStdString(), false),
+                 [window, index](bool on) {
+                     window->doc().setBool(
+                         panelPath(index, QStringLiteral("show_load")).toStdString(), on);
+                     window->markDirty(QStringLiteral("panel"));
+                 });
+    }
+
+    return content;
+}
+
+} // namespace
+
+QWidget *buildPanelDetail(PrefsWindow *window, int index, QWidget *parent) {
+    const QString kind =
+        window->doc().getString(panelPath(index, QStringLiteral("type")).toStdString());
+    QWidget *content = nullptr;
+
+    if (kind == QLatin1String("header"))
+        content = headerDetail(window, index);
+    else if (kind == QLatin1String("clock"))
+        content = clockDetail(window, index);
+    else if (kind == QLatin1String("sensors"))
+        content = buildSensorsDetail(window, index);
+    else if (kind == QLatin1String("weather") || kind == QLatin1String("wx"))
+        content = weatherDetail(window);
+    else if (kind == QLatin1String("mail"))
+        content = mailDetail(window);
+    else if (kind == QLatin1String("tray"))
+        content = trayDetail(window);
+    else if (kind == QLatin1String("tasks"))
+        content = tasksDetail(window, index);
+    else if (kind == QLatin1String("volume"))
+        content = volumeDetail(window, index);
+    else if (kind == QLatin1String("brightness"))
+        content = brightnessDetail(window, index);
+    else if (kind == QLatin1String("top"))
+        content = topDetail(window, index);
+    else
+        content = genericDetail(window, index, kind);
+
+    if (parent && content->parent() != parent)
+        content->setParent(parent);
+    return content;
+}
+
+} // namespace xerotop

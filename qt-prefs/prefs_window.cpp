@@ -14,6 +14,7 @@
 #include "pages/general.h"
 #include "pages/layout.h"
 #include "pages/page.h"
+#include "pages/panels.h"
 #include "pages/theme.h"
 
 namespace xerotop {
@@ -38,6 +39,7 @@ PrefsWindow::PrefsWindow(Client *client, QWidget *parent)
     addPage(new GeneralPage(this), tr("General"));
     addPage(new LayoutPage(this), tr("Layout"));
     addPage(new ThemePage(this), tr("Theme"));
+    addPage(new PanelsPage(this), tr("Panels"));
 }
 
 void PrefsWindow::buildUi() {
