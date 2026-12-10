@@ -8,7 +8,9 @@ CPU (overall + per-core), memory, GPU, disk, network, temps/fans, battery,
 volume, brightness, a top process list, uptime, keyboard LEDs, weather, and
 maildir counts — plus a real **taskbar** and **system tray with cascading
 menus**, all in **one
-process** with **zero polling subprocesses**.
+process** with **zero polling subprocesses**. The bar is GTK4; preferences live
+in a separate Qt6 Widgets app that talks to it over D-Bus and follows your
+desktop's native Qt style.
 
 It's the successor to an [ewwii](https://github.com/Ewwii-sh/ewwii)-based bar
 that spawned ~600 shell processes per second to poll metrics. xerotop reads
@@ -64,11 +66,13 @@ Working:
   and full `AboutToShow` support; menu item ids are resolved by path from the
   freshest layout so apps that renumber mid-open (nm-applet, …) don't misfire
 - **live preferences GUI** — right-click any dead space on the bar (gkrellm-style)
-  for Preferences/Quit, or run `xerotop --prefs`. Four tabs: **General** (bar
-  geometry + power), **Theme**, **Layout** (which panels, drag to reorder), and
-  **Panels** (a master-detail pane — pick a panel on the left, configure it on
-  the right: interval, graph + label toggles, sensors, weather, mail, tray,
-  header icons + commands, volume mixer). Every control applies instantly.
+  for Preferences/Quit, or run `xerotop --prefs`. A separate Qt6 window that
+  follows the system Qt style (qt6ct, Kvantum, KDE/Breeze, …), with four tabs:
+  **General** (bar geometry + power), **Theme**, **Layout** (which panels, drag
+  to reorder), and **Panels** (a master-detail pane — pick a panel on the left,
+  configure it on the right: interval, graph + label toggles, sensors, weather,
+  mail, tray, header icons + commands, volume mixer). Every control applies
+  instantly.
 - **themes** — colors + font tiers (small/normal/large) are data, not baked CSS.
   The built-in `default` reproduces the dark look. The Theme tab has two save
   buttons: **Save theme** (palette + fonts) and **Save + panel colors** (also
@@ -82,21 +86,29 @@ occlusion-aware pausing, multiple bars, horizontal polish.
 ## Build & run
 
 ```sh
-cargo build --release
+make build       # bar + Qt prefs (needs Qt6 and CMake)
 ./target/release/xerotop
+
+# Bar only, without the prefs app:
+cargo build --release
 ```
+
+`make install` installs both binaries (`xerotop`, `xerotop-prefs`) plus the
+desktop entries and icon; `make link` symlinks the build-tree binaries into
+`~/.local/bin` for development. The prefs app reads and writes the same
+`config.toml` and sends live edits to the running bar over D-Bus.
 
 Requires GTK4, `gtk4-layer-shell`, a wlroots compositor (labwc, sway, …), and a
 **Nerd Font** for the glyphs — the default theme uses *FiraCode Nerd Font Mono*
 (`ttf-firacode-nerd`); without one the clock/sensor/weather/etc. icons render as
-tofu boxes. For tray/taskbar/brightness also: a StatusNotifier-capable session,
-the foreign-toplevel protocol, and `brightnessctl` on `PATH`.
+tofu boxes. The preferences app needs Qt ≥ 6.5 (Widgets, DBus, Svg) and CMake.
+For tray/taskbar/brightness also: a StatusNotifier-capable session, the
+foreign-toplevel protocol, and `brightnessctl` on `PATH`.
 
 ### Toolchain note
 
-Pinned to **gtk4-rs 0.10** so it builds on Rust **1.89** (gtk4-rs ≥ 0.11 needs
-Rust ≥ 1.92). If you install a newer toolchain, bumping `Cargo.toml` to gtk4
-0.11 / gtk4-layer-shell 0.8 is a one-liner.
+Uses **gtk4-rs 0.11** / **gtk4-layer-shell 0.8**, which need Rust **1.92** or
+newer.
 
 ## Configuration
 
@@ -169,18 +181,20 @@ show_label = true                   # false = drop the "CPU" header row
 
 | Module | Role |
 |---|---|
-| `config.rs`  | TOML schema + load/first-run defaults (`Edge`, panels, actions) |
-| `power.rs`   | AC/battery detection (`/sys/class/power_supply`) |
-| `metrics.rs` | native samplers: cpu (+ per-core), mem, gpu, disk (statvfs), net, hwmon sensor discovery/read, battery, ALSA volume, brightness, keyboard LEDs, uptime |
-| `widgets.rs` | reusable `Graph` (multi-series, filled, dynamic min..max), `Bar` level meter, `Cores` per-core bars |
-| `panels.rs`  | `Panel` builders + taskbar/tray/weather hosts (icon resolution, cascading menus) |
-| `taskbar.rs` | calloop thread: wlr-foreign-toplevel client → toplevel snapshots / actions |
-| `tray.rs`    | tokio thread: StatusNotifier host (`system-tray`) → item+menu snapshots / actions |
-| `weather.rs` | background thread: wttr.in fetch → weather snapshots over a channel |
-| `theme.rs`   | `Theme` (colors + font tiers) → generated stylesheet + graph palette; loads theme files |
-| `prefs.rs`   | live preferences GUI (General / Theme / Layout / Panels master-detail), mutates state + `apply()` |
-| `bar.rs`     | layer-shell window, `BarHandle::apply()` live re-render, right-click menu, scheduler |
-| `main.rs`    | app bootstrap, `--prefs` |
+| `crates/xerotop-common/` | shared TOML schema + defaults, theme resolution, palette, panel kinds, sensor/header tables, live-apply tier classifier |
+| `src/config.rs`, `src/theme.rs` | re-export shims so the bar keeps its `crate::config` / `crate::theme` paths |
+| `src/dbus.rs` | live-prefs service (`Apply` / `GetState` / `Ping` / `StateChanged`) dispatching the minimal apply tier |
+| `src/power.rs`   | AC/battery detection (`/sys/class/power_supply`) |
+| `src/metrics.rs` | native samplers: cpu (+ per-core), mem, gpu, disk (statvfs), net, hwmon sensor discovery/read, battery, ALSA volume, brightness, keyboard LEDs, uptime |
+| `src/widgets.rs` | reusable `Graph` (multi-series, filled, dynamic min..max), `Bar` level meter, `Cores` per-core bars |
+| `src/panels.rs`  | `Panel` builders + taskbar/tray/weather hosts (icon resolution, cascading menus) |
+| `src/taskbar.rs` | calloop thread: wlr-foreign-toplevel client → toplevel snapshots / actions |
+| `src/tray.rs`    | tokio thread: StatusNotifier host (`system-tray`) → item+menu snapshots / actions |
+| `src/weather.rs` | background thread: wttr.in fetch → weather snapshots over a channel |
+| `src/bar.rs`     | layer-shell window, `BarHandle::apply()` live re-render, right-click menu, scheduler |
+| `src/main.rs`    | app bootstrap, `--prefs` |
+| `crates/xerotop-prefs-core/` | cxx bridge + comment-preserving TOML merge for the prefs app |
+| `qt-prefs/` | Qt6 Widgets preferences app (General / Theme / Layout / Panels) |
 
 ## License
 

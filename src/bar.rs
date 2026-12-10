@@ -371,14 +371,13 @@ fn install_context_menu(handle: &BarHandle, root: &GtkBox) {
         menu.append(&quit);
         popover.set_child(Some(&menu));
 
-        let h2 = h.clone();
         let pop = popover.clone();
         prefs.connect_clicked(move |_| {
             pop.popdown();
-            // Prefer the separate Qt app; fall back to the in-process window
-            // until it is installed.
+            // The Qt prefs app is a separate process; it edits the live bar
+            // through D-Bus.
             if !crate::spawn_prefs() {
-                crate::prefs::open(&h2);
+                eprintln!("xerotop: cannot find xerotop-prefs");
             }
         });
         let h3 = h.clone();

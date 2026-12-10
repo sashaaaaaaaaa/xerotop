@@ -3,12 +3,12 @@ pkgname=xerotop-git
 _pkgname=xerotop
 pkgver=0.1.0.r0.g0000000
 pkgrel=1
-pkgdesc="A gkrellm-style, battery-conscious Wayland (wlroots/layer-shell) system monitor bar in Rust + GTK4"
+pkgdesc="A gkrellm-style, battery-conscious Wayland (wlroots/layer-shell) system monitor bar in Rust + GTK4, with a Qt6 preferences app"
 arch=('x86_64')
 url="https://github.com/LXXero/xerotop"
 license=('GPL-3.0-or-later')
-depends=('gtk4' 'gtk4-layer-shell' 'ttf-firacode-nerd')
-makedepends=('git' 'cargo')
+depends=('gtk4' 'gtk4-layer-shell' 'ttf-firacode-nerd' 'qt6-base' 'qt6-svg')
+makedepends=('git' 'cargo' 'cmake')
 optdepends=('brightnessctl: brightness panel adjustment')
 provides=('xerotop')
 conflicts=('xerotop')
@@ -36,6 +36,8 @@ build() {
   cd "$_pkgname"
   export CARGO_TARGET_DIR=target
   cargo build --frozen --release
+  cmake -S qt-prefs -B qt-prefs/build -DCMAKE_BUILD_TYPE=Release
+  cmake --build qt-prefs/build --parallel
 }
 
 package() {

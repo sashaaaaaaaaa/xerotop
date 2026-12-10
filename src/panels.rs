@@ -92,7 +92,7 @@ pub fn set_header_buttons(buttons: Vec<HeaderButton>) {
 }
 
 use xerotop_common::header::default_header_buttons;
-pub use xerotop_common::header::{HEADER_GLYPHS, HEADER_MENU, default_glyph};
+use xerotop_common::header::{HEADER_MENU, default_glyph};
 
 /// The current graph palette.
 fn pal() -> Palette {

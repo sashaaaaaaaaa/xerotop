@@ -9,7 +9,6 @@ mod mail;
 mod metrics;
 mod panels;
 mod power;
-mod prefs;
 mod taskbar;
 mod theme;
 mod theme_switch;
@@ -26,13 +25,14 @@ use gtk::prelude::*;
 const APP_ID: &str = "cc.xeron.xerotop";
 
 fn main() -> glib::ExitCode {
-    // Open the prefs window on launch with `xerotop --prefs`. Read from env so
-    // GApplication's own option parser doesn't choke on the flag. Prefer the
-    // separate `xerotop-prefs` app; fall back to the in-process window until it
-    // is installed.
-    let open_prefs = std::env::args().any(|a| a == "--prefs");
-    if open_prefs && spawn_prefs() {
-        return glib::ExitCode::SUCCESS;
+    // Launch the separate Qt preferences app with `xerotop --prefs` and exit.
+    // Read from the environment so GApplication's option parser doesn't see it.
+    if std::env::args().any(|a| a == "--prefs") {
+        if spawn_prefs() {
+            return glib::ExitCode::SUCCESS;
+        }
+        eprintln!("xerotop: cannot find xerotop-prefs");
+        return glib::ExitCode::FAILURE;
     }
 
     let app = Application::builder().application_id(APP_ID).build();
@@ -40,16 +40,13 @@ fn main() -> glib::ExitCode {
         let bar = bar::build(app, config::load());
         dbus::register(app, &bar);
         theme_switch::init(&bar);
-        if open_prefs {
-            prefs::open(&bar);
-        }
     });
     // Pass no args through to GApplication (we handled them above).
     app.run_with_args::<&str>(&[])
 }
 
-/// Launch the separate preferences app. Returns false if it is not installed
-/// (the caller then falls back to the in-process GTK window).
+/// Launch the separate Qt preferences app. Returns false if it is not
+/// installed next to the bar or in `PATH`.
 pub(crate) fn spawn_prefs() -> bool {
     // Prefer a sibling binary (a build tree or `/usr/bin`), then `PATH`.
     let sibling = std::env::current_exe()

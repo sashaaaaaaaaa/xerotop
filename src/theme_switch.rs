@@ -3,7 +3,6 @@ use std::cell::RefCell;
 use gtk::glib;
 
 use crate::bar::BarHandle;
-use crate::prefs;
 
 /// How long to wait for the portal's `Read` reply before giving up.
 const READ_TIMEOUT_MS: i32 = 1000;
@@ -168,7 +167,6 @@ fn apply(handle: &BarHandle, is_dark: bool) {
     }
     handle.revision.set(handle.revision.get() + 1);
     crate::dbus::emit_state(handle);
-    prefs::theme_changed();
 }
 
 #[cfg(test)]
