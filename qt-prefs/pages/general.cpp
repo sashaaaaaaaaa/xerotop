@@ -1,0 +1,341 @@
+#include "general.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QFrame>
+#include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPair>
+#include <QScreen>
+#include <QScrollArea>
+#include <QSpinBox>
+#include <QVBoxLayout>
+
+#include "bindings.h"
+#include "prefs_window.h"
+
+namespace xerotop {
+namespace {
+
+QComboBox *makeCombo(const QList<QPair<QString, QString>> &items) {
+    auto *combo = new QComboBox;
+    for (const auto &[label, value] : items)
+        combo->addItem(label, value);
+    return combo;
+}
+
+void selectData(QComboBox *combo, const QString &value) {
+    const int index = combo->findData(value);
+    if (index >= 0)
+        combo->setCurrentIndex(index);
+}
+
+void selectOrAppend(QComboBox *combo, const QString &value) {
+    int index = combo->findData(value);
+    if (index < 0) {
+        combo->addItem(value, value);
+        index = combo->count() - 1;
+    }
+    combo->setCurrentIndex(index);
+}
+
+} // namespace
+
+GeneralPage::GeneralPage(PrefsWindow *window, QWidget *parent) : PrefsPage(window, parent) {
+    auto *content = new QWidget;
+    auto *form = new QFormLayout(content);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form->setContentsMargins(12, 12, 12, 12);
+
+    m_edge = makeCombo({{tr("Left"), "left"},
+                        {tr("Right"), "right"},
+                        {tr("Top"), "top"},
+                        {tr("Bottom"), "bottom"}});
+    form->addRow(tr("Edge"), m_edge);
+
+    m_reverse = new QCheckBox(tr("Reverse panel order"));
+    form->addRow(QString(), m_reverse);
+
+    m_thickness = new QSpinBox;
+    m_thickness->setRange(20, 600);
+    m_thickness->setSingleStep(2);
+    m_thickness->setSuffix(tr(" px"));
+    form->addRow(tr("Thickness"), m_thickness);
+
+    m_lengthMode = makeCombo({{tr("Full edge"), "full"}, {tr("Fixed"), "fixed"}});
+    form->addRow(tr("Length"), m_lengthMode);
+
+    m_lengthPx = new QSpinBox;
+    m_lengthPx->setRange(40, 8000);
+    m_lengthPx->setSingleStep(10);
+    m_lengthPx->setSuffix(tr(" px"));
+    form->addRow(tr("Length when fixed"), m_lengthPx);
+
+    m_align = makeCombo({{tr("Start"), "start"},
+                         {tr("Center"), "center"},
+                         {tr("End"), "end"}});
+    form->addRow(tr("Align when fixed"), m_align);
+
+    m_monitor = new QComboBox;
+    m_monitor->addItem(tr("Auto"), "auto");
+    for (const QScreen *screen : QGuiApplication::screens())
+        m_monitor->addItem(screen->name(), screen->name());
+    form->addRow(tr("Monitor"), m_monitor);
+
+    m_layer = makeCombo({{tr("Background"), "background"},
+                         {tr("Bottom (windows over bar)"), "bottom"},
+                         {tr("Top"), "top"},
+                         {tr("Overlay"), "overlay"}});
+    form->addRow(tr("Layer"), m_layer);
+
+    m_opacity = new SliderRow(0.0, 1.0, 0.01, 2);
+    form->addRow(tr("Opacity"), m_opacity);
+
+    m_gamma = new SliderRow(0.5, 4.0, 0.1, 1);
+    m_gamma->setToolTip(tr("Graph spikiness: 1.0 matches ewwii, higher sharpens peaks"));
+    form->addRow(tr("Graph gamma"), m_gamma);
+
+    m_meter = new QSpinBox;
+    m_meter->setRange(2, 40);
+    m_meter->setSuffix(tr(" px"));
+    form->addRow(tr("Meter bar thickness"), m_meter);
+
+    m_corner = new QSpinBox;
+    m_corner->setRange(0, 30);
+    m_corner->setSuffix(tr(" px"));
+    form->addRow(tr("Corner radius"), m_corner);
+
+    m_cornerMode = makeCombo({{tr("Uniform"), "uniform"},
+                              {tr("Opposite edges"), "oppositeedges"},
+                              {tr("Edge aware"), "edgeaware"}});
+    m_cornerMode->setToolTip(
+        tr("Uniform: all corners\n"
+           "Opposite edges: both corners away from the docked edge\n"
+           "Edge aware: only corners touching no screen edge"));
+    form->addRow(tr("Corner mode"), m_cornerMode);
+
+    auto *smooth = new QWidget;
+    auto *smoothLayout = new QHBoxLayout(smooth);
+    smoothLayout->setContentsMargins(0, 0, 0, 0);
+    auto *smoothLabel = new QLabel(tr("Smooth graph scroll"));
+    smoothLayout->addWidget(smoothLabel);
+    smoothLayout->addStretch(1);
+    smoothLayout->addWidget(new QLabel(tr("on AC")));
+    m_smoothAc = new QCheckBox;
+    smoothLayout->addWidget(m_smoothAc);
+    smoothLayout->addSpacing(12);
+    smoothLayout->addWidget(new QLabel(tr("on battery")));
+    m_smoothBattery = new QCheckBox;
+    smoothLayout->addWidget(m_smoothBattery);
+    form->addRow(smooth);
+
+    m_multiplier = new QDoubleSpinBox;
+    m_multiplier->setRange(1.0, 10.0);
+    m_multiplier->setSingleStep(0.5);
+    m_multiplier->setDecimals(1);
+    m_multiplier->setPrefix(tr("x "));
+    form->addRow(tr("On-battery interval"), m_multiplier);
+
+    auto *separator = new QFrame;
+    separator->setFrameShape(QFrame::HLine);
+    separator->setFrameShadow(QFrame::Sunken);
+    form->addRow(separator);
+
+    auto *note = new QLabel(
+        tr("When the desktop colour scheme changes, switch to the light or dark theme below."));
+    note->setWordWrap(true);
+    form->addRow(note);
+
+    m_autoTheme = new QCheckBox(tr("Follow desktop colour scheme"));
+    form->addRow(QString(), m_autoTheme);
+
+    m_light = new QComboBox;
+    m_dark = new QComboBox;
+    const auto names = list_theme_names();
+    for (const rust::String &name : names) {
+        m_light->addItem(qs(name), qs(name));
+        m_dark->addItem(qs(name), qs(name));
+    }
+    form->addRow(tr("Light theme"), m_light);
+    form->addRow(tr("Dark theme"), m_dark);
+
+    auto *scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(content);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(scroll);
+
+    // ---- live edits -------------------------------------------------------
+    connect(m_edge, &QComboBox::currentIndexChanged, this, [this](int) {
+        if (loading())
+            return;
+        doc().setString("bar.edge", m_edge->currentData().toString());
+        changed(QStringLiteral("bar.edge"));
+    });
+    connect(m_reverse, &QCheckBox::toggled, this, [this](bool on) {
+        if (loading())
+            return;
+        doc().setBool("bar.reverse", on);
+        changed(QStringLiteral("bar.reverse"));
+    });
+    connect(m_thickness, &QSpinBox::valueChanged, this, [this](int value) {
+        if (loading())
+            return;
+        doc().setInt("bar.thickness", value);
+        changed(QStringLiteral("bar.thickness"));
+    });
+    connect(m_lengthMode, &QComboBox::currentIndexChanged, this, [this](int) {
+        if (loading())
+            return;
+        const bool fixed = m_lengthMode->currentData().toString() == QLatin1String("fixed");
+        m_lengthPx->setEnabled(fixed);
+        m_align->setEnabled(fixed);
+        if (fixed)
+            doc().setInt("bar.length", m_lengthPx->value());
+        else
+            doc().setString("bar.length", QStringLiteral("full"));
+        changed(QStringLiteral("bar.length"));
+    });
+    connect(m_lengthPx, &QSpinBox::valueChanged, this, [this](int value) {
+        if (loading())
+            return;
+        if (m_lengthMode->currentData().toString() != QLatin1String("fixed"))
+            return;
+        doc().setInt("bar.length", value);
+        changed(QStringLiteral("bar.length"));
+    });
+    connect(m_align, &QComboBox::currentIndexChanged, this, [this](int) {
+        if (loading())
+            return;
+        doc().setString("bar.align", m_align->currentData().toString());
+        changed(QStringLiteral("bar.align"));
+    });
+    connect(m_monitor, &QComboBox::currentIndexChanged, this, [this](int) {
+        if (loading())
+            return;
+        doc().setString("bar.monitor", m_monitor->currentData().toString());
+        changed(QStringLiteral("bar.monitor"));
+    });
+    connect(m_layer, &QComboBox::currentIndexChanged, this, [this](int) {
+        if (loading())
+            return;
+        doc().setString("bar.layer", m_layer->currentData().toString());
+        changed(QStringLiteral("bar.layer"));
+    });
+    connect(m_opacity, &SliderRow::valueChanged, this, [this](double value) {
+        if (loading())
+            return;
+        doc().setDouble("bar.opacity", value);
+        changed(QStringLiteral("bar.opacity"));
+    });
+    connect(m_gamma, &SliderRow::valueChanged, this, [this](double value) {
+        if (loading())
+            return;
+        doc().setDouble("bar.graph_gamma", value);
+        changed(QStringLiteral("bar.graph_gamma"));
+    });
+    connect(m_meter, &QSpinBox::valueChanged, this, [this](int value) {
+        if (loading())
+            return;
+        doc().setInt("bar.meter_thickness", value);
+        changed(QStringLiteral("bar.meter_thickness"));
+    });
+    connect(m_corner, &QSpinBox::valueChanged, this, [this](int value) {
+        if (loading())
+            return;
+        doc().setInt("bar.corner_radius", value);
+        changed(QStringLiteral("bar.corner_radius"));
+    });
+    connect(m_cornerMode, &QComboBox::currentIndexChanged, this, [this](int) {
+        if (loading())
+            return;
+        doc().setString("bar.corner_mode", m_cornerMode->currentData().toString());
+        changed(QStringLiteral("bar.corner_mode"));
+    });
+    connect(m_smoothAc, &QCheckBox::toggled, this, [this](bool on) {
+        if (loading())
+            return;
+        doc().setBool("bar.smooth", on);
+        changed(QStringLiteral("bar.smooth"));
+    });
+    connect(m_smoothBattery, &QCheckBox::toggled, this, [this](bool on) {
+        if (loading())
+            return;
+        doc().setBool("bar.smooth_battery", on);
+        changed(QStringLiteral("bar.smooth_battery"));
+    });
+    connect(m_multiplier, &QDoubleSpinBox::valueChanged, this, [this](double value) {
+        if (loading())
+            return;
+        doc().setDouble("power.battery_interval_multiplier", value);
+        changed(QStringLiteral("power.battery_interval_multiplier"));
+    });
+    connect(m_autoTheme, &QCheckBox::toggled, this, [this](bool on) {
+        if (loading())
+            return;
+        m_light->setEnabled(on);
+        m_dark->setEnabled(on);
+        doc().setBool("theme_switch.auto", on);
+        changed(QStringLiteral("theme_switch.auto"));
+    });
+    connect(m_light, &QComboBox::currentIndexChanged, this, [this](int) {
+        if (loading())
+            return;
+        doc().setString("theme_switch.light", m_light->currentData().toString());
+        changed(QStringLiteral("theme_switch.light"));
+    });
+    connect(m_dark, &QComboBox::currentIndexChanged, this, [this](int) {
+        if (loading())
+            return;
+        doc().setString("theme_switch.dark", m_dark->currentData().toString());
+        changed(QStringLiteral("theme_switch.dark"));
+    });
+
+    connect(m_window, &PrefsWindow::reloadRequested, this, [this] { reload(); });
+    connect(m_window, &PrefsWindow::barKeysChanged, this, [this] { reload(); });
+}
+
+void GeneralPage::reload() {
+    setLoading(true);
+    const Document &document = doc();
+
+    selectData(m_edge, document.getString("bar.edge", QStringLiteral("right")));
+    m_reverse->setChecked(document.getBool("bar.reverse", false));
+    m_thickness->setValue(static_cast<int>(document.getInt("bar.thickness", 150)));
+
+    const QString length = document.getString("bar.length", QStringLiteral("full"));
+    const bool fixed = length.isEmpty(); // an integer length has no string value
+    m_lengthMode->setCurrentIndex(fixed ? 1 : 0);
+    if (fixed)
+        m_lengthPx->setValue(static_cast<int>(document.getInt("bar.length", 600)));
+    m_lengthPx->setEnabled(fixed);
+    m_align->setEnabled(fixed);
+    selectData(m_align, document.getString("bar.align", QStringLiteral("center")));
+
+    selectOrAppend(m_monitor, document.getString("bar.monitor", QStringLiteral("auto")));
+    selectData(m_layer, document.getString("bar.layer", QStringLiteral("top")));
+    m_opacity->setValue(document.getDouble("bar.opacity", 0.88));
+    m_gamma->setValue(document.getDouble("bar.graph_gamma", 1.0));
+    m_meter->setValue(static_cast<int>(document.getInt("bar.meter_thickness", 7)));
+    m_corner->setValue(static_cast<int>(document.getInt("bar.corner_radius", 0)));
+    selectData(m_cornerMode, document.getString("bar.corner_mode", QStringLiteral("uniform")));
+    m_smoothAc->setChecked(document.getBool("bar.smooth", true));
+    m_smoothBattery->setChecked(document.getBool("bar.smooth_battery", false));
+    m_multiplier->setValue(document.getDouble("power.battery_interval_multiplier", 2.0));
+
+    const bool autoTheme = document.getBool("theme_switch.auto", false);
+    m_autoTheme->setChecked(autoTheme);
+    selectData(m_light, document.getString("theme_switch.light", QStringLiteral("default")));
+    selectData(m_dark, document.getString("theme_switch.dark", QStringLiteral("default")));
+    m_light->setEnabled(autoTheme);
+    m_dark->setEnabled(autoTheme);
+
+    setLoading(false);
+}
+
+} // namespace xerotop

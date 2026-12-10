@@ -1,0 +1,77 @@
+#pragma once
+
+#include <QMainWindow>
+#include <QSet>
+#include <QTimer>
+
+#include "document.h"
+
+class QLabel;
+class QTabWidget;
+
+namespace xerotop {
+
+class Client;
+class PrefsPage;
+struct State;
+
+/// The preferences window: owns the editable document, coalesces edits into
+/// `Apply` calls and rebases bar-owned keys when the bar changes on its own.
+class PrefsWindow : public QMainWindow {
+    Q_OBJECT
+public:
+    explicit PrefsWindow(Client *client, QWidget *parent = nullptr);
+
+    Document &doc() { return m_doc; }
+    const Document &doc() const { return m_doc; }
+
+    quint64 rev() const { return m_rev; }
+    bool live() const { return m_live; }
+
+    void addPage(PrefsPage *page, const QString &title);
+
+    /// Record a key path edited since the last successful Apply.
+    void markDirty(const QString &path);
+    bool isDirty(const QString &path) const { return m_dirty.contains(path); }
+
+    /// 16 ms single-shot debounce -> one Apply per burst of edits.
+    void scheduleApply();
+
+    void setStatus(const QString &text);
+
+public slots:
+    void reloadFromBar();
+    void save();
+    void applyNow();
+
+signals:
+    /// The document was replaced wholesale (clean form): every page re-reads it.
+    void reloadRequested();
+    /// Only bar-owned keys were patched while the user has unsaved edits.
+    void barKeysChanged();
+
+private:
+    void load();
+    void buildUi();
+    void handleState(const QString &config, const QString &theme, const QString &name,
+                     quint64 rev);
+    void patchBarOwned(const QString &barConfig);
+    QString resolvedTheme() const;
+    QString fileStamp() const;
+    static bool parseTable(const QString &text, toml::table *out);
+
+    Client *m_client;
+    Document m_doc;
+    Document m_defaults;
+    QString m_originalText;
+    QString m_loadedStamp;
+    QString m_themeText;
+    QTabWidget *m_tabs = nullptr;
+    QLabel *m_status = nullptr;
+    QTimer m_timer;
+    QSet<QString> m_dirty;
+    quint64 m_rev = 0;
+    bool m_live = false;
+};
+
+} // namespace xerotop

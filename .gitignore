@@ -7,3 +7,6 @@ packaging/*/xerotop/
 
 # Local planning notes
 /PLAN.md
+
+# Qt prefs build tree
+/qt-prefs/build/

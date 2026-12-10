@@ -7,7 +7,7 @@ description = "A gkrellm-style, battery-conscious Wayland (wlroots/layer-shell) 
 repository = "https://github.com/LXXero/xerotop"
 
 [workspace]
-members = ["crates/xerotop-common"]
+members = ["crates/xerotop-common", "crates/xerotop-prefs-core"]
 
 [dependencies]
 xerotop-common = { path = "crates/xerotop-common" }
