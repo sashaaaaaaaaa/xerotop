@@ -2,12 +2,12 @@
 
 #include <QFrame>
 #include <QFont>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
 #include <QScrollArea>
 #include <QShowEvent>
 #include <QSignalBlocker>
+#include <QSplitter>
 #include <QVBoxLayout>
 
 #include "bindings.h"
@@ -31,7 +31,8 @@ PanelsPage::PanelsPage(PrefsWindow *window, QWidget *parent) : PrefsPage(window,
     m_list = new QListWidget;
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setAlternatingRowColors(true);
-    m_list->setFixedWidth(170);
+    m_list->setMinimumWidth(170);
+    m_list->setMaximumWidth(320);
 
     m_scroll = new QScrollArea;
     m_scroll->setWidgetResizable(true);
@@ -41,14 +42,21 @@ PanelsPage::PanelsPage(PrefsWindow *window, QWidget *parent) : PrefsPage(window,
     placeholder->setAlignment(Qt::AlignCenter);
     m_scroll->setWidget(placeholder);
 
-    auto *split = new QHBoxLayout;
-    split->addWidget(m_list);
-    split->addWidget(m_scroll, 1);
+    // The panel list used to be a fixed 170 px column, which left too little
+    // room for the header slot rows. A splitter keeps the detail pane dominant
+    // while still letting the user reclaim space for long panel names.
+    auto *splitter = new QSplitter(Qt::Horizontal);
+    splitter->setChildrenCollapsible(false);
+    splitter->addWidget(m_list);
+    splitter->addWidget(m_scroll);
+    splitter->setStretchFactor(0, 0);
+    splitter->setStretchFactor(1, 1);
+    splitter->setSizes({200, 640});
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(12, 12, 12, 12);
     layout->addWidget(intro);
-    layout->addLayout(split, 1);
+    layout->addWidget(splitter, 1);
 
     connect(m_list, &QListWidget::currentRowChanged, this, [this](int) { rebuildDetail(); });
     connect(m_window, &PrefsWindow::reloadRequested, this, [this] { reload(); });

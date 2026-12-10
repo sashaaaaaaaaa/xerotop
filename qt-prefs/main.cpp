@@ -128,8 +128,11 @@ int main(int argc, char **argv) {
 
     xerotop::Client client;
     xerotop::PrefsWindow window(&client);
-    window.resize(660, 780);
-    window.setMinimumSize(520, 420);
+    // The Panels tab is the widest page: a 660 px window leaves the header
+    // glyph/command/colour row and the long action commands squeezed. Keep the
+    // default comfortable and the minimum large enough to stay usable.
+    window.resize(840, 800);
+    window.setMinimumSize(700, 520);
     window.show();
     return app.exec();
 }

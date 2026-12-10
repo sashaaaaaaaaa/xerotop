@@ -144,6 +144,11 @@ QWidget *headerSlotRow(PrefsWindow *window, const std::shared_ptr<QVector<Header
     auto *swatch = new ColorSwatch(QColor(current.color.isEmpty() ? QStringLiteral("#99aabb")
                                                                  : current.color));
 
+    // Keep the command readable at the minimum window width; the 2:1 stretch
+    // still gives it most of the extra space when the window grows.
+    picker->setMinimumWidth(160);
+    command->setMinimumWidth(200);
+
     layout->addWidget(picker, 1);
     layout->addWidget(command, 2);
     layout->addWidget(swatch);
