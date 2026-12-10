@@ -66,6 +66,8 @@ add_executable(xerotop-prefs
     pages/general.h
     pages/layout.cpp
     pages/layout.h
+    pages/theme.cpp
+    pages/theme.h
     "${BRIDGE_HEADER}")
 
 target_include_directories(xerotop-prefs PRIVATE

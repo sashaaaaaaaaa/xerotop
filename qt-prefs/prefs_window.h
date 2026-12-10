@@ -25,6 +25,11 @@ public:
     Document &doc() { return m_doc; }
     const Document &doc() const { return m_doc; }
 
+    /// The active theme document (palette + fonts). It is separate from the
+    /// config file, so the Theme page edits it directly.
+    Document &themeDoc() { return m_themeDoc; }
+    const Document &themeDoc() const { return m_themeDoc; }
+
     quint64 rev() const { return m_rev; }
     bool live() const { return m_live; }
 
@@ -33,6 +38,13 @@ public:
     /// Record a key path edited since the last successful Apply.
     void markDirty(const QString &path);
     bool isDirty(const QString &path) const { return m_dirty.contains(path); }
+
+    /// A Theme-page widget changed the active theme document.
+    void themeEdited();
+
+    /// Resolve `name`, stamp the bundle it carries into the config and make it
+    /// the active theme. Rust does the resolution, so bar and prefs agree.
+    void selectTheme(const QString &name);
 
     /// 16 ms single-shot debounce -> one Apply per burst of edits.
     void scheduleApply();
@@ -56,6 +68,7 @@ private:
     void handleState(const QString &config, const QString &theme, const QString &name,
                      quint64 rev);
     void patchBarOwned(const QString &barConfig);
+    void setThemeText(const QString &text);
     QString resolvedTheme() const;
     QString fileStamp() const;
     static bool parseTable(const QString &text, toml::table *out);
@@ -63,6 +76,7 @@ private:
     Client *m_client;
     Document m_doc;
     Document m_defaults;
+    Document m_themeDoc;
     QString m_originalText;
     QString m_loadedStamp;
     QString m_themeText;
@@ -72,6 +86,9 @@ private:
     QSet<QString> m_dirty;
     quint64 m_rev = 0;
     bool m_live = false;
+    /// The Theme page edited the palette while the bar was possibly switching
+    /// themes itself; keep the user's document until it has been applied.
+    bool m_themeDirty = false;
 };
 
 } // namespace xerotop

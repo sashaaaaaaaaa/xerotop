@@ -14,6 +14,7 @@
 #include "pages/general.h"
 #include "pages/layout.h"
 #include "pages/page.h"
+#include "pages/theme.h"
 
 namespace xerotop {
 
@@ -36,6 +37,7 @@ PrefsWindow::PrefsWindow(Client *client, QWidget *parent)
 
     addPage(new GeneralPage(this), tr("General"));
     addPage(new LayoutPage(this), tr("Layout"));
+    addPage(new ThemePage(this), tr("Theme"));
 }
 
 void PrefsWindow::buildUi() {
@@ -63,6 +65,7 @@ void PrefsWindow::addPage(PrefsPage *page, const QString &title) {
 
 void PrefsWindow::load() {
     m_dirty.clear();
+    m_themeDirty = false;
 
     const LoadedConfig loaded = read_config_text();
     m_originalText = qs(loaded.text);
@@ -78,11 +81,11 @@ void PrefsWindow::load() {
     m_live = m_client->ping() && m_client->getState(&state);
     if (m_live) {
         m_rev = state.rev;
-        m_themeText = state.theme;
+        setThemeText(state.theme);
         patchBarOwned(state.config);
         setStatus(tr("Live: changes apply to the running bar"));
     } else {
-        m_themeText = resolvedTheme();
+        setThemeText(resolvedTheme());
         setStatus(tr("Bar not running: Save writes the file, live apply is off"));
     }
     if (loaded.salvaged)
@@ -92,6 +95,13 @@ void PrefsWindow::load() {
 QString PrefsWindow::resolvedTheme() const {
     const QString name = m_doc.getString("theme", QStringLiteral("default"));
     return qs(resolve_theme(name.toStdString()));
+}
+
+void PrefsWindow::setThemeText(const QString &text) {
+    m_themeText = text;
+    QString error;
+    if (!m_themeDoc.parse(text, &error))
+        setStatus(tr("Theme could not be parsed (%1); using the bar's copy").arg(error));
 }
 
 QString PrefsWindow::fileStamp() const {
@@ -120,7 +130,9 @@ void PrefsWindow::handleState(const QString &config, const QString &theme, const
                               quint64 rev) {
     Q_UNUSED(name)
     m_rev = rev;
-    m_themeText = theme;
+    // A theme edit that has not been applied yet wins over the bar's copy.
+    if (!m_themeDirty)
+        setThemeText(theme);
 
     // The bar only announces changes to the keys it owns (theme, sensor,
     // header button); everything else in the document is the user's. Rebase
@@ -135,6 +147,32 @@ void PrefsWindow::handleState(const QString &config, const QString &theme, const
 void PrefsWindow::markDirty(const QString &path) {
     m_dirty.insert(path);
     scheduleApply();
+}
+
+void PrefsWindow::themeEdited() {
+    m_themeDirty = true;
+    // Freezing the config's theme name keeps a concurrent auto switch from
+    // pairing this palette with the bar's new theme name when it is applied.
+    markDirty(QStringLiteral("theme"));
+}
+
+void PrefsWindow::selectTheme(const QString &name) {
+    const ThemeSelection selection = select_theme(name.toStdString());
+
+    toml::table patch;
+    if (!parseTable(qs(selection.patch_toml), &patch)) {
+        setStatus(tr("The theme's config patch could not be read"));
+        return;
+    }
+    m_doc.merge(patch);
+
+    setThemeText(qs(selection.theme_toml));
+    m_themeDirty = true;
+    // The config's `theme` key is part of the patch. Marking it dirty keeps a
+    // concurrent auto switch from overwriting the user's choice on rebase, and
+    // schedules the apply.
+    markDirty(QStringLiteral("theme"));
+    emit barKeysChanged();
 }
 
 void PrefsWindow::scheduleApply() {
@@ -160,21 +198,29 @@ void PrefsWindow::applyNow() {
         if (m_client->ping() && m_client->getState(&state)) {
             m_live = true;
             m_rev = state.rev;
-            m_themeText = state.theme;
+            if (!m_themeDirty)
+                setThemeText(state.theme);
         } else {
             setStatus(tr("Bar not running: nothing to apply"));
             return;
         }
     }
 
+    // The theme document may have been edited since the last state update; send
+    // its text rather than the stale copy the bar last reported.
+    const QString themeText =
+        m_themeDoc.text().isEmpty() ? m_themeText : m_themeDoc.text();
+
     // A stale rejection means the bar switched theme (or otherwise changed a
     // bar-owned key) while we were editing. Rebase those keys and retry once.
     for (int attempt = 0; attempt < 2; ++attempt) {
         QString error;
         quint64 newRev = 0;
-        if (m_client->apply(m_doc.text(), m_themeText, m_rev, &newRev, &error)) {
+        if (m_client->apply(m_doc.text(), themeText, m_rev, &newRev, &error)) {
             m_rev = newRev;
+            m_themeText = themeText;
             m_dirty.clear();
+            m_themeDirty = false;
             setStatus(tr("Applied (revision %1)").arg(newRev));
             return;
         }
@@ -188,7 +234,8 @@ void PrefsWindow::applyNow() {
             return;
         }
         m_rev = state.rev;
-        m_themeText = state.theme;
+        if (!m_themeDirty)
+            setThemeText(state.theme);
         patchBarOwned(state.config);
     }
 }
