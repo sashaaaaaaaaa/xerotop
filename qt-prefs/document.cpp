@@ -170,21 +170,30 @@ void Document::merge(const toml::table &patch) {
     mergeTables(m_table, patch);
 }
 
+void Document::rebase(std::string_view path, const QString &key, const toml::node *value,
+                      const QSet<QString> &dirty) {
+    if (!value || dirty.contains(key))
+        return;
+    // Only refresh a key the user's file already mentions. The bar serialises
+    // its full config, so inserting absent `header_button`/`temp.sensor` keys
+    // would grow a sparse config on every Save. An absent key already inherits
+    // the same default on the next bar start.
+    const toml::node *current = lookup(path);
+    if (!current)
+        return;
+    if (toml::node_view<const toml::node>(*current) == toml::node_view<const toml::node>(*value))
+        return;
+    setNode(split(path), toml::node_view<const toml::node>(*value));
+}
+
 void Document::mergeBarOwned(const toml::table &barConfig, const QSet<QString> &dirty) {
-    if (!dirty.contains(QStringLiteral("theme"))) {
-        if (const toml::node *theme = barConfig.get("theme"))
-            setNode(split("theme"), toml::node_view<const toml::node>(*theme));
+    rebase("theme", QStringLiteral("theme"), barConfig.get("theme"), dirty);
+    if (const toml::node *temp = barConfig.get("temp"); temp && temp->is_table()) {
+        rebase("temp.sensor", QStringLiteral("temp.sensor"), temp->as_table()->get("sensor"),
+               dirty);
     }
-    if (!dirty.contains(QStringLiteral("temp.sensor"))) {
-        if (const toml::node *temp = barConfig.get("temp"); temp && temp->is_table()) {
-            if (const toml::node *sensors = temp->as_table()->get("sensor"))
-                setNode(split("temp.sensor"), toml::node_view<const toml::node>(*sensors));
-        }
-    }
-    if (!dirty.contains(QStringLiteral("header_button"))) {
-        if (const toml::node *header = barConfig.get("header_button"))
-            setNode(split("header_button"), toml::node_view<const toml::node>(*header));
-    }
+    rebase("header_button", QStringLiteral("header_button"), barConfig.get("header_button"),
+           dirty);
 }
 
 } // namespace xerotop

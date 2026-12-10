@@ -43,7 +43,9 @@ public:
     void merge(const toml::table &patch);
 
     /// Patch only the keys the bar owns (it may change them on its own when the
-    /// desktop colour scheme flips). Dirty keys keep the user's value.
+    /// desktop colour scheme flips). Dirty keys keep the user's value, keys the
+    /// file never mentioned are not materialised, and identical values are left
+    /// untouched.
     void mergeBarOwned(const toml::table &barConfig, const QSet<QString> &dirty);
 
 private:
@@ -52,6 +54,8 @@ private:
     const toml::node *find(std::string_view path) const;
     toml::table &parent(const QStringList &parts);
     void setNode(const QStringList &parts, toml::node_view<const toml::node> node);
+    void rebase(std::string_view path, const QString &key, const toml::node *value,
+                const QSet<QString> &dirty);
 
     toml::table m_table;
     const Document *m_fallback = nullptr;
