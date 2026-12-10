@@ -12,6 +12,7 @@ mod prefs;
 mod taskbar;
 mod theme;
 mod theme_switch;
+mod tier;
 mod tray;
 mod weather;
 mod widgets;

@@ -5,9 +5,10 @@
 
 use crate::bar::BarHandle;
 use crate::config::{
-    Align, BarLength, CornerMode, Edge, HeaderButton, HeaderSlot, Layer, PanelConfig, TempSensor,
+    Align, BarLength, CornerMode, Edge, HeaderButton, HeaderSlot, Layer, PANEL_KINDS, PanelConfig,
+    TempSensor, default_panel, has_graph, has_label_toggle,
 };
-use crate::theme::{embedded_theme_names, Theme, themes_dir};
+use crate::theme::{COLOR_FIELDS, Theme, embedded_theme_names, themes_dir};
 use crate::theme_switch;
 use gtk::gdk::RGBA;
 use gtk::glib;
@@ -37,35 +38,6 @@ pub fn theme_changed() {
         }
     });
 }
-
-const PANEL_TYPES: [&str; 19] = [
-    "header",
-    "clock",
-    "cpu",
-    "cores",
-    "memory",
-    "gpu",
-    "disk",
-    "net",
-    "sensors",
-    "weather",
-    "mail",
-    "uptime",
-    "keyboard",
-    "battery",
-    "volume",
-    "brightness",
-    "top",
-    "tasks",
-    "tray",
-];
-
-/// Panel types that have a history graph (so the "graph" toggle is meaningful).
-const GRAPH_TYPES: [&str; 6] = ["cpu", "memory", "gpu", "disk", "net", "sensors"];
-
-/// Panel types whose label/value header row can be hidden (they build it via
-/// the shared `header()` helper, which honors the `show_label` flag).
-const LABEL_TYPES: [&str; 6] = ["cpu", "memory", "gpu", "disk", "net", "cores"];
 
 /// Open (or re-focus) the preferences window for the given bar.
 pub fn open(handle: &BarHandle) {
@@ -762,58 +734,6 @@ fn mail_detail(handle: &BarHandle) -> GtkBox {
 
 // ---- Theme page ------------------------------------------------------------
 
-type Getter = fn(&Theme) -> String;
-type Setter = fn(&mut Theme, String);
-
-// Each color: name, getter, setter, and whether it's a graph-palette color.
-// Graph colors are baked into the canvas-drawn graphs at build time, so editing
-// one needs a full rebuild; the rest are pure CSS and only need a restyle (no
-// rebuild → graph history survives).
-#[allow(clippy::type_complexity)]
-const COLOR_FIELDS: [(&str, Getter, Setter, bool); 11] = [
-    (
-        "Background",
-        |t| t.background.clone(),
-        |t, v| t.background = v,
-        false,
-    ),
-    (
-        "Foreground",
-        |t| t.foreground.clone(),
-        |t, v| t.foreground = v,
-        false,
-    ),
-    (
-        "Header / accent",
-        |t| t.label.clone(),
-        |t, v| t.label = v,
-        false,
-    ),
-    ("Muted", |t| t.muted.clone(), |t, v| t.muted = v, false),
-    ("Graph green", |t| t.green.clone(), |t, v| t.green = v, true),
-    ("Graph cyan", |t| t.cyan.clone(), |t, v| t.cyan = v, true),
-    ("Graph amber", |t| t.amber.clone(), |t, v| t.amber = v, true),
-    ("Graph red", |t| t.red.clone(), |t, v| t.red = v, true),
-    (
-        "Graph violet",
-        |t| t.violet.clone(),
-        |t, v| t.violet = v,
-        true,
-    ),
-    (
-        "Keyboard LED",
-        |t| t.led_on.clone(),
-        |t, v| t.led_on = v,
-        false,
-    ),
-    (
-        "Graph background",
-        |t| t.graph_background.clone(),
-        |t, v| t.graph_background = v,
-        false,
-    ),
-];
-
 fn theme_page(handle: &BarHandle) -> GtkBox {
     let page = page_box();
     // Guard so loading a theme into the buttons doesn't feed back as 12 edits.
@@ -879,14 +799,17 @@ fn theme_page(handle: &BarHandle) -> GtkBox {
     // doesn't run off the bottom of the tab. Labels are left-aligned (the label
     // columns expand) so the swatches line up at the right of each column.
     // Remembered so loading a theme refreshes every button.
-    let buttons: Rc<RefCell<Vec<(Getter, ColorDialogButton)>>> = Rc::new(RefCell::new(Vec::new()));
+    let buttons: Rc<RefCell<Vec<(&'static str, ColorDialogButton)>>> =
+        Rc::new(RefCell::new(Vec::new()));
     let grid = gtk::Grid::new();
     grid.set_row_spacing(6);
     grid.set_column_spacing(16);
     grid.set_margin_top(4);
-    for (i, (name, get, set, graph)) in COLOR_FIELDS.into_iter().enumerate() {
+    for (i, field) in COLOR_FIELDS.iter().enumerate() {
+        let key = field.key;
+        let graph = field.graph;
         let btn = ColorDialogButton::new(Some(ColorDialog::new()));
-        btn.set_rgba(&hex_to_rgba(&get(&handle.theme.borrow())));
+        btn.set_rgba(&hex_to_rgba(handle.theme.borrow().color(key)));
         let h = handle.clone();
         let ld = loading.clone();
         btn.connect_rgba_notify(move |b| {
@@ -894,10 +817,7 @@ fn theme_page(handle: &BarHandle) -> GtkBox {
                 return;
             }
             let hex = rgba_to_hex(&b.rgba());
-            {
-                let mut t = h.theme.borrow_mut();
-                set(&mut t, hex);
-            }
+            h.theme.borrow_mut().set_color(key, hex);
             // Graph colors are baked into the graphs → rebuild; the rest are CSS.
             if graph {
                 h.apply();
@@ -905,14 +825,14 @@ fn theme_page(handle: &BarHandle) -> GtkBox {
                 h.restyle();
             }
         });
-        let lbl = Label::new(Some(name));
+        let lbl = Label::new(Some(field.label));
         lbl.set_xalign(0.0);
         lbl.set_hexpand(true);
         let r = (i / 2) as i32;
         let c = (i % 2) as i32 * 2; // left pair = cols 0/1, right pair = cols 2/3
         grid.attach(&lbl, c, r, 1, 1);
         grid.attach(&btn, c + 1, r, 1, 1);
-        buttons.borrow_mut().push((get, btn));
+        buttons.borrow_mut().push((key, btn));
     }
     page.append(&grid);
 
@@ -970,8 +890,8 @@ fn theme_page(handle: &BarHandle) -> GtkBox {
         fn_c.set_value(t.font_normal as f64);
         fl_c.set_value(t.font_large as f64);
         gb_opacity_c.set_value(t.graph_background_opacity);
-        for (get, btn) in buttons_c.borrow().iter() {
-            btn.set_rgba(&hex_to_rgba(&get(&t)));
+        for (key, btn) in buttons_c.borrow().iter() {
+            btn.set_rgba(&hex_to_rgba(t.color(key)));
         }
         *h.theme.borrow_mut() = t;
         ld.set(false);
@@ -1074,8 +994,8 @@ fn theme_page(handle: &BarHandle) -> GtkBox {
                 fn_c.set_value(t.font_normal as f64);
                 fl_c.set_value(t.font_large as f64);
                 gb_opacity_c.set_value(t.graph_background_opacity);
-                for (get, btn) in buttons_c.borrow().iter() {
-                    btn.set_rgba(&hex_to_rgba(&get(&t)));
+                for (key, btn) in buttons_c.borrow().iter() {
+                    btn.set_rgba(&hex_to_rgba(t.color(key)));
                 }
                 drop(t);
                 ld.set(false);
@@ -1151,43 +1071,15 @@ fn layout_page(handle: &BarHandle) -> GtkBox {
     // Add a panel.
     let add_row = GtkBox::new(Orientation::Horizontal, 8);
     add_row.set_margin_top(8);
-    let kinds = DropDown::from_strings(&PANEL_TYPES);
+    let ids: Vec<&str> = PANEL_KINDS.iter().map(|k| k.id).collect();
+    let kinds = DropDown::from_strings(&ids);
     add_row.append(&kinds); // show the type chooser (was missing → always added "header")
     let add = Button::with_label("Add panel");
     let h = handle.clone();
     let list_c = list.clone();
     add.connect_clicked(move |_| {
-        let kind = PANEL_TYPES[kinds.selected() as usize].to_string();
-        h.cfg.borrow_mut().panel.push(PanelConfig {
-            kind,
-            interval: 1.0,
-            graph: true,
-            show_label: true,
-            graph_height: None,
-            graph_window: None,
-            graph_width: None,
-            count: None,
-            show_load: false,
-            scroll_step: None,
-            time_format: None,
-            date_format: None,
-            human_readable: None,
-            icons_only: false,
-            columns: None,
-            icon_size: None,
-            show_capacity: true,
-            show_disk_total: false,
-            core: -1,
-            show_hostname: false,
-            short_hostname: false,
-            show_kernel: false,
-            host_above_clock: false,
-            hostname_font: crate::config::FontSize::Small,
-            kernel_font: crate::config::FontSize::Small,
-            kernel_format: crate::config::KernelFormat::OsFull,
-            hostname_color: crate::config::TextColor::Muted,
-            kernel_color: crate::config::TextColor::Muted,
-        });
+        let kind = PANEL_KINDS[kinds.selected() as usize].id;
+        h.cfg.borrow_mut().panel.push(default_panel(kind));
         h.apply();
         populate_panels(&h, &list_c);
     });
@@ -2269,10 +2161,10 @@ fn graph_width_row(handle: &BarHandle, i: usize) -> GtkBox {
 fn generic_detail(handle: &BarHandle, i: usize, kind: &str) -> GtkBox {
     let page = page_box();
     page.append(&interval_row(handle, i));
-    if LABEL_TYPES.contains(&kind) {
+    if has_label_toggle(kind) {
         page.append(&show_label_check(handle, i));
     }
-    if GRAPH_TYPES.contains(&kind) {
+    if has_graph(kind) {
         let g = CheckButton::with_label("Show history graph");
         g.set_active(handle.cfg.borrow().panel[i].graph);
         let h = handle.clone();

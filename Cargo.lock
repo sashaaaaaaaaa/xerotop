@@ -1736,6 +1736,15 @@ dependencies = [
  "wayland-client",
  "wayland-protocols-wlr",
  "x11rb",
+ "xerotop-common",
+]
+
+[[package]]
+name = "xerotop-common"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
 ]
 
 [[package]]

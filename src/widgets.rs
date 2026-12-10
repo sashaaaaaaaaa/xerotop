@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Instant;
 
-pub type Rgba = (f64, f64, f64, f64);
+pub use xerotop_common::palette::Rgba;
 
 #[derive(Clone, Copy)]
 #[allow(dead_code)] // Fixed/peak modes are reserved for the upcoming graph config surface.

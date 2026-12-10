@@ -6,7 +6,11 @@ license = "GPL-3.0-or-later"
 description = "A gkrellm-style, battery-conscious Wayland (wlroots/layer-shell) system monitor bar in Rust + GTK4."
 repository = "https://github.com/LXXero/xerotop"
 
+[workspace]
+members = ["crates/xerotop-common"]
+
 [dependencies]
+xerotop-common = { path = "crates/xerotop-common" }
 alsa = "0.12.1"
 async-channel = "2.5.0"
 calloop = "0.14.4"
