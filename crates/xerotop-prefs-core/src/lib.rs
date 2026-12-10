@@ -177,11 +177,26 @@ fn merge_table(dst: &mut toml_edit::Table, old: &toml::Table, new: &toml::Table)
             }
             _ if unchanged => {}
             _ => {
-                if let Some(item) = value_item(value) {
+                if let Some(mut item) = value_item(value) {
                     match dst.get_mut(key) {
                         // Keep the key (and any comment above it); replace only
                         // the value's own representation.
-                        Some(existing) => *existing = item,
+                        Some(existing) => {
+                            // The file's top comment lives on the first table of
+                            // an array-of-tables, so carry it over when the
+                            // panel order (and therefore the first table) moves.
+                            {
+                                if let (Some(old), Some(new)) = (
+                                    existing.as_array_of_tables(),
+                                    item.as_array_of_tables_mut(),
+                                ) && let (Some(old_first), Some(new_first)) =
+                                    (old.iter().next(), new.iter_mut().next())
+                                {
+                                    *new_first.decor_mut() = old_first.decor().clone();
+                                }
+                            }
+                            *existing = item;
+                        }
                         None => {
                             dst.insert(key, item);
                         }
@@ -195,6 +210,25 @@ fn merge_table(dst: &mut toml_edit::Table, old: &toml::Table, new: &toml::Table)
 /// Convert a `toml::Value` into a `toml_edit::Item` by round-tripping its TOML
 /// representation. Works for scalars, arrays and inline tables.
 fn value_item(value: &toml::Value) -> Option<toml_edit::Item> {
+    // An array of tables is written back as `[[key]]` blocks instead of one
+    // giant inline array, which keeps `[[panel]]` and `[[temp.sensor]]` readable
+    // after a layout or sensor edit.
+    if let toml::Value::Array(items) = value
+        && !items.is_empty()
+        && items.iter().all(toml::Value::is_table)
+    {
+        let mut tables = toml_edit::ArrayOfTables::new();
+        for item in items {
+            let parsed = parse_item(item)?;
+            let inline = parsed.as_value()?.as_inline_table()?.clone();
+            tables.push(inline.into_table());
+        }
+        return Some(toml_edit::Item::ArrayOfTables(tables));
+    }
+    parse_item(value)
+}
+
+fn parse_item(value: &toml::Value) -> Option<toml_edit::Item> {
     let snippet = format!("__xerotop = {value}\n");
     let mut doc: toml_edit::DocumentMut = snippet.parse().ok()?;
     doc.remove("__xerotop")
@@ -456,15 +490,40 @@ opacity = 0.5
 thickness = 150
 edge = \"left\"
 ";
-        let out = merge_into_original(original, edited);
-        assert!(out.contains("# header comment stays"), "{out}");
-        assert!(out.contains("# how opaque the bar is"), "{out}");
-        assert!(out.contains("opacity = 0.5"), "{out}");
-        assert!(out.contains("thickness = 150"), "{out}");
-        assert!(out.contains("edge = \"left\""), "{out}");
+        let merged = merge_into_original(original, edited);
+        assert!(merged.contains("# header comment stays"), "{merged}");
+        assert!(merged.contains("# how opaque the bar is"), "{merged}");
+        assert!(merged.contains("opacity = 0.5"), "{merged}");
+        assert!(merged.contains("thickness = 150"), "{merged}");
+        assert!(merged.contains("edge = \"left\""), "{merged}");
         // The merged document is still valid and normalises back to the edit.
-        let parsed: config::Config = toml::from_str(&out).unwrap();
+        let parsed: config::Config = toml::from_str(&merged).unwrap();
         assert_eq!(parsed.bar.opacity, 0.5);
         assert_eq!(parsed.bar.edge, config::Edge::Left);
+    }
+
+    #[test]
+    fn reordered_panels_stay_block_arrays() {
+        let original = "\
+# keep the bar comment
+[[panel]]
+type = \"header\"
+
+[[panel]]
+type = \"cpu\"
+";
+        let edited = "\
+[[panel]]
+type = \"cpu\"
+
+[[panel]]
+type = \"header\"
+";
+        let merged = merge_into_original(original, edited);
+        assert!(merged.contains("# keep the bar comment"), "{merged}");
+        assert_eq!(merged.matches("[[panel]]").count(), 2, "{merged}");
+        let parsed: config::Config = toml::from_str(&merged).unwrap();
+        let kinds: Vec<_> = parsed.panel.iter().map(|p| p.kind.as_str()).collect();
+        assert_eq!(kinds, ["cpu", "header"]);
     }
 }

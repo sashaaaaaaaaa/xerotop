@@ -89,6 +89,31 @@ bool Document::getBool(std::string_view path, bool fallback) const {
     return fallback;
 }
 
+const toml::array *Document::getArray(std::string_view path) const {
+    if (const toml::node *node = find(path)) {
+        if (const auto *array = node->as_array())
+            return array;
+    }
+    return nullptr;
+}
+
+toml::array *Document::panelArray() {
+    if (toml::node *node = m_table.get("panel")) {
+        if (node->is_array())
+            return node->as_array();
+        m_table.insert_or_assign("panel", toml::array{});
+        return m_table.get("panel")->as_array();
+    }
+    if (m_fallback) {
+        if (const toml::array *fallback = m_fallback->getArray("panel")) {
+            m_table.insert_or_assign("panel", *fallback);
+            return m_table.get("panel")->as_array();
+        }
+    }
+    m_table.insert_or_assign("panel", toml::array{});
+    return m_table.get("panel")->as_array();
+}
+
 void Document::setString(std::string_view path, const QString &value) {
     const auto parts = split(path);
     setNode(parts, toml::node_view<const toml::node>(toml::value<std::string>(value.toStdString())));

@@ -27,6 +27,13 @@ public:
     double getDouble(std::string_view path, double fallback = 0.0) const;
     bool getBool(std::string_view path, bool fallback = false) const;
 
+    /// Read-only array lookup (falls back to the defaults document).
+    const toml::array *getArray(std::string_view path) const;
+
+    /// Writable `panel` array, seeded from the defaults document when the file
+    /// does not mention panels yet. Editing layout materialises the list.
+    toml::array *panelArray();
+
     void setString(std::string_view path, const QString &value);
     void setInt(std::string_view path, qint64 value);
     void setDouble(std::string_view path, double value);
