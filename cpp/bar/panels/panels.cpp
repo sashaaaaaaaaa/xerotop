@@ -8,6 +8,7 @@
 #include <QVBoxLayout>
 
 #include "header_panel.h"
+#include "info_panels.h"
 #include "metric_panels.h"
 #include "panel_kinds.h"
 
@@ -55,6 +56,8 @@ std::optional<Panel> buildPanel(const PanelConfig &config, const PanelContext &c
         return buildHeaderPanel(config, context);
 
     if (auto panel = buildMetricPanel(config, context))
+        return panel;
+    if (auto panel = buildInfoPanel(config, context))
         return panel;
 
     if (!panelKind(config.kind) && config.kind != "wx") {

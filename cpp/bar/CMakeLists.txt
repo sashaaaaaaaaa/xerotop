@@ -1,4 +1,4 @@
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Network)
 find_package(LayerShellQt REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
@@ -14,8 +14,12 @@ add_library(xerotop_bar STATIC
     style.h
     metrics/metrics.cpp
     metrics/metrics.h
+    metrics/mail_sampler.cpp
+    metrics/mail_sampler.h
     metrics/temp_sampler.cpp
     metrics/temp_sampler.h
+    metrics/weather_sampler.cpp
+    metrics/weather_sampler.h
     widgets/meter_widgets.cpp
     widgets/meter_widgets.h
     panels/panel.h
@@ -24,6 +28,8 @@ add_library(xerotop_bar STATIC
     panels/panel_util.h
     panels/metric_panels.cpp
     panels/metric_panels.h
+    panels/info_panels.cpp
+    panels/info_panels.h
     panels/header_panel.cpp
     panels/header_panel.h
     platform/power.cpp
@@ -36,6 +42,7 @@ target_link_libraries(xerotop_bar PUBLIC
     xerotop_common
     Qt6::Widgets
     Qt6::Gui
+    Qt6::Network
     LayerShellQt::Interface
     PkgConfig::ALSA)
 target_compile_options(xerotop_bar PRIVATE -Wall -Wextra -Wpedantic)

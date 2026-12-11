@@ -175,6 +175,14 @@ QString buildStylesheet(const Theme &theme, const Config &config) {
         << "QLabel[role=\"meter-icon\"] {\n"
         << "    color: " << icon << ";\n"
         << "    font-size: 20px;\n"
+        << "}\n"
+        << "QLabel[role=\"mail-icon\"] {\n"
+        << "    color: " << icon << ";\n"
+        << "    font-size: 20px;\n"
+        << "}\n"
+        << "QLabel[role=\"weather-icon\"] {\n"
+        << "    color: " << icon << ";\n"
+        << "    font-size: 26px;\n"
         << "}\n";
     return QString::fromStdString(css.str());
 }

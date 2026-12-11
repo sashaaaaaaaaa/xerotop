@@ -305,6 +305,12 @@ void BarWindow::onControllerChanged() {
         relayout();
     // `mail` and `header` edits are read live by their panels (the header
     // command is resolved at click time), so they need no rebuild here.
+    if (needs.mail) {
+        for (Panel &panel : m_panels) {
+            if (panel.mailConfigChanged)
+                panel.mailConfigChanged();
+        }
+    }
     if (needs.smooth) {
         const BarConfig &bar = m_controller->config().bar;
         const bool smooth = onBattery() ? bar.smoothBattery : bar.smooth;

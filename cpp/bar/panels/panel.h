@@ -19,6 +19,8 @@ struct Panel {
     std::function<void()> update;
     /// Toggle per-frame graph scrolling in place (AC<->battery transitions).
     std::function<void(bool)> setSmooth;
+    /// Re-read the live mail config after a `mail`-tier change (no rebuild).
+    std::function<void()> mailConfigChanged;
 };
 
 struct PanelContext {
@@ -31,9 +33,9 @@ struct PanelContext {
     std::function<const Config &()> currentConfig;
 };
 
-/// Build a panel from its config, or nullopt for an unknown type. Phase 3
-/// implements the header/clock and a placeholder for the metric panels; the
-/// remaining builders land with the metrics port.
+/// Build a panel from its config, or nullopt for an unknown type. Header/clock,
+/// metric panels and the sampler-driven mail/weather panels are implemented;
+/// the taskbar and tray land with the platform integrations.
 std::optional<Panel> buildPanel(const PanelConfig &config, const PanelContext &context);
 
 } // namespace xerotop
