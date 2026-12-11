@@ -128,6 +128,8 @@ std::optional<Panel> buildCpu(const PanelConfig &config, const PanelContext &con
         if (graph)
             graph->push({busy});
     };
+    if (graph)
+        panel.setSmooth = [graph](bool on) { graph->setSmooth(on); };
     return panel;
 }
 
@@ -153,6 +155,8 @@ std::optional<Panel> buildMemory(const PanelConfig &config, const PanelContext &
         if (graph)
             graph->push({used});
     };
+    if (graph)
+        panel.setSmooth = [graph](bool on) { graph->setSmooth(on); };
     return panel;
 }
 
@@ -187,6 +191,8 @@ std::optional<Panel> buildGpu(const PanelConfig &config, const PanelContext &con
             value->setText(QStringLiteral("--"));
         }
     };
+    if (graph)
+        panel.setSmooth = [graph](bool on) { graph->setSmooth(on); };
     return panel;
 }
 
@@ -259,6 +265,14 @@ std::optional<Panel> buildDisk(const PanelConfig &config, const PanelContext &co
         if (write)
             write->push({w});
     };
+    if (read || write) {
+        panel.setSmooth = [read, write](bool on) {
+            if (read)
+                read->setSmooth(on);
+            if (write)
+                write->setSmooth(on);
+        };
+    }
     return panel;
 }
 
@@ -296,6 +310,14 @@ std::optional<Panel> buildNet(const PanelConfig &config, const PanelContext &con
         if (up)
             up->push({tx});
     };
+    if (down || up) {
+        panel.setSmooth = [down, up](bool on) {
+            if (down)
+                down->setSmooth(on);
+            if (up)
+                up->setSmooth(on);
+        };
+    }
     return panel;
 }
 
