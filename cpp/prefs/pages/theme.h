@@ -1,0 +1,47 @@
+#pragma once
+
+#include <QString>
+#include <QWidget>
+
+#include "page.h"
+
+class QComboBox;
+class QGridLayout;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QSpinBox;
+
+namespace xerotop {
+
+class ColorSwatch;
+class SliderRow;
+
+/// Fonts, palette, graph background and theme selection. Palette edits change
+/// the active theme document; a theme pick resolves a file through Rust and
+/// merges the panel-colour bundle it carries into the config.
+class ThemePage : public PrefsPage {
+    Q_OBJECT
+public:
+    explicit ThemePage(PrefsWindow *window, QWidget *parent = nullptr);
+
+    void reload() override;
+
+private:
+    void refreshNames();
+    void chooseFont();
+    void saveTheme(bool withPanels);
+
+    QComboBox *m_selector = nullptr;
+    QLabel *m_font = nullptr;
+    QPushButton *m_fontButton = nullptr;
+    QSpinBox *m_small = nullptr;
+    QSpinBox *m_normal = nullptr;
+    QSpinBox *m_large = nullptr;
+    QGridLayout *m_grid = nullptr;
+    std::vector<ColorSwatch *> m_swatches;
+    SliderRow *m_graphOpacity = nullptr;
+    QLineEdit *m_name = nullptr;
+};
+
+} // namespace xerotop
