@@ -1,12 +1,14 @@
 #include "header_panel.h"
 
 #include <algorithm>
+#include <array>
+#include <ctime>
 
-#include <QDateTime>
 #include <QFile>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLayout>
 #include <QMenu>
 #include <QProcess>
 #include <QString>
@@ -143,34 +145,107 @@ std::optional<HeaderButton> slotButton(const std::vector<HeaderButton> &buttons,
 }
 
 /// A three-column row: left widget, centered content, right widget.
+///
+/// Mirrors GtkCenterBox: the start/end children hug the edges and the centre
+/// child is centred, so the row's size request is the *maximum* of the three
+/// children rather than their sum. On a narrow bar the flanks overlap the
+/// centre instead of squeezing it — a QGridLayout would clip the clock text
+/// ("01:3…") when the two header buttons and the time do not fit.
+class CenterRowLayout : public QLayout {
+public:
+    CenterRowLayout(QWidget *start, QWidget *center, QWidget *end) {
+        setContentsMargins(0, 0, 0, 0);
+        if (start)
+            m_start = addSlot(start);
+        if (center)
+            m_center = addSlot(center);
+        if (end)
+            m_end = addSlot(end);
+    }
+
+    void addItem(QLayoutItem *item) override { m_items.append(item); }
+    int count() const override { return m_items.size(); }
+    QLayoutItem *itemAt(int index) const override { return m_items.value(index); }
+    QLayoutItem *takeAt(int index) override {
+        return index >= 0 && index < m_items.size() ? m_items.takeAt(index) : nullptr;
+    }
+
+    QSize sizeHint() const override { return rowHint(); }
+    QSize minimumSize() const override { return rowHint(); }
+
+    void setGeometry(const QRect &rect) override {
+        QLayout::setGeometry(rect);
+        const auto place = [&](QLayoutItem *item, int x) {
+            if (!item)
+                return;
+            const QSize hint = item->sizeHint();
+            item->setGeometry(
+                QRect(x, rect.y() + (rect.height() - hint.height()) / 2, hint.width(),
+                      hint.height()));
+        };
+        place(m_start, rect.x());
+        if (m_center)
+            place(m_center, rect.x() + (rect.width() - m_center->sizeHint().width()) / 2);
+        if (m_end)
+            place(m_end, rect.x() + rect.width() - m_end->sizeHint().width());
+    }
+
+private:
+    QLayoutItem *addSlot(QWidget *widget) {
+        addChildWidget(widget);
+        auto *item = new QWidgetItem(widget);
+        addItem(item);
+        return item;
+    }
+
+    QSize rowHint() const {
+        QSize hint;
+        for (const QLayoutItem *item : m_items) {
+            const QSize size = item->sizeHint();
+            hint = hint.expandedTo(size);
+        }
+        return hint;
+    }
+
+    QList<QLayoutItem *> m_items;
+    QLayoutItem *m_start = nullptr;
+    QLayoutItem *m_center = nullptr;
+    QLayoutItem *m_end = nullptr;
+};
+
 QWidget *centeredRow(QWidget *left, QWidget *center, QWidget *right) {
     auto *row = new QWidget;
-    auto *grid = new QGridLayout(row);
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setSpacing(2);
-    if (left)
-        grid->addWidget(left, 0, 0, Qt::AlignLeft | Qt::AlignVCenter);
-    grid->addWidget(center, 0, 1, Qt::AlignCenter);
-    if (right)
-        grid->addWidget(right, 0, 2, Qt::AlignRight | Qt::AlignVCenter);
-    // Give both flanks equal stretch so the middle column stays screen-centred
-    // (GTK CenterBox semantics) regardless of which side holds a button.
-    grid->setColumnStretch(0, 1);
-    grid->setColumnStretch(2, 1);
+    row->setLayout(new CenterRowLayout(left, center, right));
     return row;
 }
 
 struct ClockWidgets {
     QWidget *timeRow = nullptr;
     QWidget *dateRow = nullptr;
-    QWidget *dateHost = nullptr;
     QLabel *time = nullptr;
     QLabel *ampm = nullptr;
     QGridLayout *dateLayout = nullptr;
 };
 
+/// The config keeps Rust/GLib strftime formats (`%I:%M %p`, `%a %d %b`).
+/// Qt's QDateTime::toString uses a different mini-language, so format with the
+/// C library to preserve the documented schema.
+QString formatLocalTime(const QString &format) {
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    if (!localtime_r(&now, &local))
+        return {};
+    std::array<char, 512> buffer{};
+    const QByteArray pattern = format.toUtf8();
+    const std::size_t length =
+        std::strftime(buffer.data(), buffer.size(), pattern.constData(), &local);
+    if (length == 0)
+        return format.isEmpty() ? QString() : QString::fromUtf8(buffer.data());
+    return QString::fromUtf8(buffer.data(), static_cast<qsizetype>(length));
+}
+
 void setClockTime(QLabel *time, QLabel *ampm, const QString &format) {
-    const QString text = QDateTime::currentDateTime().toString(format).trimmed();
+    const QString text = formatLocalTime(format).trimmed();
     const int split = text.lastIndexOf(QLatin1Char(' '));
     if (split > 0) {
         const QString suffix = text.mid(split + 1);
@@ -191,14 +266,14 @@ void setClockTime(QLabel *time, QLabel *ampm, const QString &format) {
     ampm->clear();
 }
 
-void setClockDate(QGridLayout *layout, const QString &format, QWidget *host) {
+void setClockDate(QGridLayout *layout, const QString &format) {
     while (QLayoutItem *item = layout->takeAt(0)) {
         if (QWidget *widget = item->widget())
             delete widget;
         delete item;
     }
 
-    const QString text = QDateTime::currentDateTime().toString(format);
+    const QString text = formatLocalTime(format);
     const QStringList tokens = text.split(QLatin1Char(' '), Qt::SkipEmptyParts);
     int column = 0;
     for (const QString &token : tokens) {
@@ -214,7 +289,6 @@ void setClockDate(QGridLayout *layout, const QString &format, QWidget *host) {
     }
     if (column == 0)
         layout->addWidget(new QLabel, 0, 0);
-    host->adjustSize();
 }
 
 ClockWidgets buildClockWidgets(const std::optional<HeaderButton> &leftButton,
@@ -250,7 +324,6 @@ ClockWidgets buildClockWidgets(const std::optional<HeaderButton> &leftButton,
 
     clock.time = time;
     clock.ampm = ampm;
-    clock.dateHost = dateHost;
     clock.dateLayout = dateLayout;
     return clock;
 }
@@ -332,9 +405,9 @@ std::optional<Panel> buildClock(const PanelConfig &config, const PanelContext &c
     panel.widget = box;
     panel.interval = std::max(0.1, config.interval);
     panel.update = [time = clock.time, ampm = clock.ampm, dateLayout = clock.dateLayout,
-                    dateHost = clock.dateHost, timeFormat, dateFormat] {
+                    timeFormat, dateFormat] {
         setClockTime(time, ampm, timeFormat);
-        setClockDate(dateLayout, dateFormat, dateHost);
+        setClockDate(dateLayout, dateFormat);
     };
     return panel;
 }
