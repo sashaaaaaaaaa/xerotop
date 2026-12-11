@@ -49,6 +49,8 @@ add_library(xerotop_common STATIC
     cpp/common/config.h
     cpp/common/header.cpp
     cpp/common/header.h
+    cpp/common/merge.cpp
+    cpp/common/merge.h
     cpp/common/palette.cpp
     cpp/common/palette.h
     cpp/common/panel_kinds.cpp

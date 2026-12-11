@@ -10,6 +10,7 @@
 
 #include "config.h"
 #include "header.h"
+#include "merge.h"
 #include "palette.h"
 #include "panel_kinds.h"
 #include "sensors.h"
@@ -451,6 +452,53 @@ void testTierClassification() {
     }
 }
 
+void testMergeText() {
+    const std::string original =
+        "# top comment\n"
+        "theme = \"breeze\" # which theme\n"
+        "\n"
+        "[bar]\n"
+        "edge = \"top\" # edge comment\n"
+        "thickness = 60\n"
+        "\n"
+        "[[panel]]\n"
+        "type = \"cpu\"\n"
+        "interval = 1.0\n"
+        "\n"
+        "[[panel]]\n"
+        "type = \"tray\"\n";
+
+    toml::table edited = toml::parse(original, "merged.toml");
+    edited.insert_or_assign("theme", "nyz");
+    edited.insert_or_assign("new_section", toml::table{{"value", 7}});
+    auto *bar = edited["bar"].as_table();
+    bar->insert_or_assign("edge", "left");
+    bar->insert_or_assign("opacity", 0.5);
+
+    const std::string merged = mergeConfigText(original, toTomlText(edited));
+    CHECK(merged.find("# top comment") != std::string::npos);
+    CHECK(merged.find("# which theme") != std::string::npos);
+    CHECK(merged.find("# edge comment") != std::string::npos);
+    CHECK(merged.find("theme = 'nyz'") != std::string::npos);
+    CHECK(merged.find("edge = 'left'") != std::string::npos);
+    CHECK(merged.find("opacity = 0.5") != std::string::npos);
+    CHECK(merged.find("[new_section]") != std::string::npos);
+
+    Diagnostics diagnostics;
+    const Config reparsed = parseConfigText(merged, &diagnostics, true);
+    CHECK(diagnostics.ok());
+    CHECK_EQ(reparsed.theme, std::string("nyz"));
+    CHECK_EQ(reparsed.bar.edge, Edge::Left);
+    CHECK_EQ(reparsed.bar.thickness, 60);
+    CHECK_EQ(reparsed.bar.opacity, 0.5);
+    CHECK_EQ(reparsed.panel.size(), std::size_t(2));
+
+    // A document whose original text cannot be parsed falls back to the edited
+    // text instead of failing the save.
+    CHECK_EQ(mergeConfigText("not = [valid", "theme = \"default\"\n"),
+             std::string("theme = \"default\"\n"));
+}
+
 void testPathsAndImport() {
     const std::filesystem::path root =
         std::filesystem::temp_directory_path() / "xerotop-qt-common-test";
@@ -538,6 +586,7 @@ int main() {
     testPanelKindsAndHeader();
     testSensors();
     testTierClassification();
+    testMergeText();
     testPathsAndImport();
     testLoadWritesStarter();
 
