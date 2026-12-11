@@ -12,6 +12,7 @@
 #include "bar_controller.h"
 #include "bar_window.h"
 #include "config.h"
+#include "platform/theme_switch.h"
 #include "prefs_window.h"
 #include "single_instance.h"
 #include "theme.h"
@@ -60,6 +61,14 @@ int main(int argc, char **argv) {
 
     BarController controller(config, theme);
     BarWindow bar(&controller);
+    ThemeSwitchHost themeSwitch(&controller);
+    // `theme_switch.auto` edits trigger the same portal read the Rust bar ran
+    // from its Apply handler.
+    QObject::connect(&controller, &BarController::stateChanged, &themeSwitch, [&controller,
+                                                                              &themeSwitch] {
+        if (controller.pendingNeeds().themeSync)
+            themeSwitch.sync();
+    });
 
     QPointer<PrefsWindow> prefsWindow;
     const auto openPreferences = [&] {
@@ -82,6 +91,7 @@ int main(int argc, char **argv) {
         });
 
     bar.showBar();
+    themeSwitch.start();
     if (wantPrefs)
         QTimer::singleShot(0, &app, openPreferences);
 

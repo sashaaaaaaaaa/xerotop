@@ -13,6 +13,9 @@
 
 namespace xerotop {
 
+class TaskbarHost;
+class TrayHost;
+
 struct Panel {
     QWidget *widget = nullptr;
     double interval = 1.0;
@@ -31,11 +34,16 @@ struct PanelContext {
     /// Resolve the controller's current config at call time. Header buttons use
     /// this so command-only edits apply live (the `header` tier).
     std::function<const Config &()> currentConfig;
+    /// Process-lifetime platform hosts, created by BarWindow on first use. They
+    /// survive panel rebuilds so the Wayland listener and D-Bus watcher are
+    /// spawned exactly once.
+    TaskbarHost *taskbar = nullptr;
+    TrayHost *tray = nullptr;
 };
 
 /// Build a panel from its config, or nullopt for an unknown type. Header/clock,
-/// metric panels and the sampler-driven mail/weather panels are implemented;
-/// the taskbar and tray land with the platform integrations.
+/// metric panels, mail/weather and the taskbar/tray are implemented; other
+/// kinds fall back to a placeholder.
 std::optional<Panel> buildPanel(const PanelConfig &config, const PanelContext &context);
 
 } // namespace xerotop

@@ -11,6 +11,7 @@
 #include "info_panels.h"
 #include "metric_panels.h"
 #include "panel_kinds.h"
+#include "system_panels.h"
 
 namespace xerotop {
 namespace {
@@ -58,6 +59,8 @@ std::optional<Panel> buildPanel(const PanelConfig &config, const PanelContext &c
     if (auto panel = buildMetricPanel(config, context))
         return panel;
     if (auto panel = buildInfoPanel(config, context))
+        return panel;
+    if (auto panel = buildSystemPanel(config, context))
         return panel;
 
     if (!panelKind(config.kind) && config.kind != "wx") {

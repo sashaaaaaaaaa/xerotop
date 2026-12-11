@@ -1,7 +1,36 @@
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Network DBus)
 find_package(LayerShellQt REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
+pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
+
+find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+
+# wlr-foreign-toplevel-management has no binding in the Qt/KF6 stack, so
+# generate the client protocol code from the vendored XML.
+set(XEROTOP_PROTOCOL_XML
+    "${PROJECT_SOURCE_DIR}/third_party/protocols/wlr-foreign-toplevel-management-unstable-v1.xml")
+set(XEROTOP_PROTOCOL_DIR "${CMAKE_CURRENT_BINARY_DIR}/protocols")
+set(XEROTOP_PROTOCOL_STEM
+    "${XEROTOP_PROTOCOL_DIR}/wlr-foreign-toplevel-management-unstable-v1")
+add_custom_command(
+    OUTPUT "${XEROTOP_PROTOCOL_STEM}-client-protocol.h"
+           "${XEROTOP_PROTOCOL_STEM}-protocol.c"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${XEROTOP_PROTOCOL_DIR}"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${XEROTOP_PROTOCOL_XML}"
+            "${XEROTOP_PROTOCOL_STEM}-client-protocol.h"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${XEROTOP_PROTOCOL_XML}"
+            "${XEROTOP_PROTOCOL_STEM}-protocol.c"
+    DEPENDS "${XEROTOP_PROTOCOL_XML}"
+    VERBATIM)
+
+add_library(xerotop_wlr_protocols STATIC
+    "${XEROTOP_PROTOCOL_STEM}-protocol.c"
+    "${XEROTOP_PROTOCOL_STEM}-client-protocol.h")
+target_include_directories(xerotop_wlr_protocols PUBLIC "${XEROTOP_PROTOCOL_DIR}")
+target_link_libraries(xerotop_wlr_protocols PUBLIC PkgConfig::WAYLAND_CLIENT)
+set_target_properties(xerotop_wlr_protocols PROPERTIES AUTOMOC OFF)
 
 add_library(xerotop_bar STATIC
     bar_controller.cpp
@@ -30,21 +59,35 @@ add_library(xerotop_bar STATIC
     panels/metric_panels.h
     panels/info_panels.cpp
     panels/info_panels.h
+    panels/system_panels.cpp
+    panels/system_panels.h
     panels/header_panel.cpp
     panels/header_panel.h
     platform/power.cpp
-    platform/power.h)
+    platform/power.h
+    platform/icons.cpp
+    platform/icons.h
+    platform/taskbar.cpp
+    platform/taskbar.h
+    platform/tray.cpp
+    platform/tray.h
+    platform/theme_switch.cpp
+    platform/theme_switch.h)
 
 set_target_properties(xerotop_bar PROPERTIES AUTOMOC ON AUTOUIC ON AUTORCC ON)
 
 target_include_directories(xerotop_bar PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(xerotop_bar PUBLIC
     xerotop_common
+    xerotop_wlr_protocols
     Qt6::Widgets
     Qt6::Gui
     Qt6::Network
+    Qt6::DBus
     LayerShellQt::Interface
-    PkgConfig::ALSA)
+    PkgConfig::ALSA
+    PkgConfig::WAYLAND_CLIENT
+    PkgConfig::XCB)
 target_compile_options(xerotop_bar PRIVATE -Wall -Wextra -Wpedantic)
 
 if(XEROTOP_BUILD_TESTS)

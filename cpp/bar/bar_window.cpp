@@ -17,6 +17,8 @@
 
 #include "panels/panel.h"
 #include "platform/power.h"
+#include "platform/taskbar.h"
+#include "platform/tray.h"
 #include "style.h"
 
 namespace xerotop {
@@ -256,8 +258,24 @@ void BarWindow::rebuildPanels() {
     const Theme &theme = m_controller->theme();
     const bool horizontal = isHorizontal(config.bar.edge);
     const bool smooth = onBattery() ? config.bar.smoothBattery : config.bar.smooth;
+
+    bool wantsTaskbar = false;
+    bool wantsTray = false;
+    for (const PanelConfig &panel : config.panel) {
+        if (panel.kind == "tasks")
+            wantsTaskbar = true;
+        else if (panel.kind == "tray")
+            wantsTray = true;
+    }
+    if (wantsTaskbar && !m_taskbarHost)
+        m_taskbarHost = std::make_unique<TaskbarHost>();
+    if (wantsTray && !m_trayHost)
+        m_trayHost = std::make_unique<TrayHost>();
+
     PanelContext context{config, theme, horizontal, smooth, {}};
     context.currentConfig = [this]() -> const Config & { return m_controller->config(); };
+    context.taskbar = m_taskbarHost.get();
+    context.tray = m_trayHost.get();
 
     const auto build = [&](const PanelConfig &panelConfig) {
         if (auto panel = buildPanel(panelConfig, context)) {
@@ -348,6 +366,7 @@ void BarWindow::contextMenuEvent(QContextMenuEvent *event) {
     }
 
     QMenu menu(this);
+    menu.setProperty("role", "ctx-menu");
     QAction *preferences = menu.addAction(tr("Preferences"));
     menu.addSeparator();
     QAction *quit = menu.addAction(tr("Quit xerotop-qt"));

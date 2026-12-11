@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <memory>
 #include <vector>
 
 #include <QSize>
@@ -19,6 +20,9 @@ class QPaintEvent;
 class QScreen;
 
 namespace xerotop {
+
+class TaskbarHost;
+class TrayHost;
 
 class BarWindow : public QWidget {
     Q_OBJECT
@@ -59,6 +63,12 @@ private:
     QBoxLayout *m_layout = nullptr;
     std::vector<Panel> m_panels;
     PanelScheduler m_scheduler;
+
+    // Spawned lazily on the first taskbar/tray panel and kept for the process
+    // lifetime, so live rebuilds never create a second Wayland listener or
+    // StatusNotifier host.
+    std::unique_ptr<TaskbarHost> m_taskbarHost;
+    std::unique_ptr<TrayHost> m_trayHost;
 
     // Cached layer-shell state so the per-tick relayout doesn't spam the
     // compositor with identical requests.

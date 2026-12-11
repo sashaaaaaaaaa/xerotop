@@ -114,6 +114,7 @@ QString buildStylesheet(const Theme &theme, const Config &config) {
     const std::string muted = normalizeHex(effective.muted);
     const std::string icon = lightenHex(effective.label, 0.12);
     const std::string bright = lightenHex(effective.foreground, 0.3);
+    const std::string background = normalizeHex(effective.background);
 
     std::ostringstream css;
     // The root fill is painted by BarWindow::paintEvent (rounded path), not by
@@ -183,6 +184,52 @@ QString buildStylesheet(const Theme &theme, const Config &config) {
         << "QLabel[role=\"weather-icon\"] {\n"
         << "    color: " << icon << ";\n"
         << "    font-size: 26px;\n"
+        << "}\n"
+        << "QToolButton[role=\"task\"] {\n"
+        << "    background: transparent;\n"
+        << "    border: none;\n"
+        << "    padding: 1px 3px;\n"
+        << "    color: " << label << ";\n"
+        << "    font-size: " << clampFont(effective.fontSmall) << "px;\n"
+        << "}\n"
+        << "QToolButton[role=\"task\"]:hover { color: " << value << "; }\n"
+        << "QToolButton[role=\"task\"][taskActive=\"true\"] {\n"
+        << "    background-color: rgba(255,255,255,0.10);\n"
+        << "    color: " << bright << ";\n"
+        << "    border-radius: 4px;\n"
+        << "}\n"
+        << "QToolButton[role=\"task\"][taskMin=\"true\"] {\n"
+        << "    color: " << muted << ";\n"
+        << "    font-style: italic;\n"
+        << "    background-color: rgba(255,255,255,0.03);\n"
+        << "    border-radius: 4px;\n"
+        << "}\n"
+        << "QToolButton[role=\"tray-item\"] {\n"
+        << "    background: transparent;\n"
+        << "    border: none;\n"
+        << "    padding: 2px;\n"
+        << "}\n"
+        << "QToolButton[role=\"tray-item\"]:hover {\n"
+        << "    background-color: rgba(255,255,255,0.10);\n"
+        << "}\n"
+        << "QMenu[role=\"ctx-menu\"] {\n"
+        << "    background-color: " << background << ";\n"
+        << "    color: " << value << ";\n"
+        << "    border: 1px solid " << muted << ";\n"
+        << "    padding: 4px;\n"
+        << "}\n"
+        << "QMenu[role=\"ctx-menu\"]::item {\n"
+        << "    background: transparent;\n"
+        << "    padding: 4px 14px;\n"
+        << "}\n"
+        << "QMenu[role=\"ctx-menu\"]::item:selected {\n"
+        << "    background-color: rgba(255,255,255,0.10);\n"
+        << "    color: " << bright << ";\n"
+        << "}\n"
+        << "QMenu[role=\"ctx-menu\"]::separator {\n"
+        << "    height: 1px;\n"
+        << "    background: " << muted << ";\n"
+        << "    margin: 4px 8px;\n"
         << "}\n";
     return QString::fromStdString(css.str());
 }
