@@ -81,7 +81,7 @@ add_executable(xerotop-prefs
 
 target_include_directories(xerotop-prefs PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
     "${BRIDGE_INCLUDE}")
 
 target_compile_options(xerotop-prefs PRIVATE -Wall -Wextra)
