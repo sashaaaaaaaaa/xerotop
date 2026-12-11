@@ -1,0 +1,107 @@
+# Representative user config: fixed length, numeric monitor, integer interval,
+# explicit header buttons and sensors.
+theme = "gkrellm"
+
+[bar]
+edge = "top"
+thickness = 42
+length = 600
+align = "end"
+layer = "bottom"
+monitor = 1
+smooth = false
+smooth_battery = true
+meter_thickness = 9
+graph_gamma = 1.5
+opacity = 0.5
+reverse = true
+corner_radius = 8
+corner_mode = "edgeaware"
+
+[font]
+small = 9
+large = 20
+
+[power]
+battery_interval_multiplier = 3.5
+
+[tray]
+columns = 4
+icon_size = 22
+
+[temp]
+
+[[temp.sensor]]
+chip = "k10temp"
+input = "temp1"
+label = "cpu"
+color = "#ff0000"
+fan_max = 0
+
+[[temp.sensor]]
+chip = "nct6798"
+input = "fan1"
+fan_max = 1800
+
+[weather]
+location = "Berlin"
+units = "c"
+interval_min = 15.0
+show_condition = true
+
+[mail]
+dir = "~/Maildir"
+command = "mutt"
+interval_s = 30
+
+[[header_button]]
+slot = "time-left"
+icon = "X"
+command = "@menu"
+color = "#ffffff"
+
+[[header_button]]
+slot = "date-right"
+icon = "Y"
+command = "lock"
+
+[actions]
+lock = "lock"
+logout = "logout"
+reboot = "reboot"
+shutdown = "shutdown"
+mixer = "mixer"
+
+[theme_switch]
+auto = true
+light = "breeze-light"
+dark = "breeze"
+
+[[panel]]
+type = "clock"
+interval = 0.5
+time_format = "%H:%M"
+date_format = "%Y-%m-%d"
+show_label = false
+
+[[panel]]
+type = "cores"
+core = 0
+show_label = false
+
+[[panel]]
+type = "top"
+interval = 2
+count = 7
+columns = 2
+show_load = true
+
+[[panel]]
+type = "net"
+human_readable = false
+graph_height = 30
+graph_window = 90.5
+graph_width = 80
+scroll_step = 2.5
+icons_only = true
+icon_size = 18

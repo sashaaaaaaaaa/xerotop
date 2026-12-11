@@ -1,0 +1,550 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <string_view>
+
+#include "config.h"
+#include "header.h"
+#include "palette.h"
+#include "panel_kinds.h"
+#include "sensors.h"
+#include "theme.h"
+#include "tier.h"
+
+namespace {
+
+using namespace xerotop;
+
+int g_failures = 0;
+
+void fail(const char *file, int line, const std::string &message) {
+    std::cerr << file << ':' << line << ": " << message << '\n';
+    ++g_failures;
+}
+
+#define CHECK(condition)                                                                          \
+    do {                                                                                         \
+        if (!(condition))                                                                        \
+            fail(__FILE__, __LINE__, "check failed: " #condition);                               \
+    } while (false)
+
+#define CHECK_EQ(a, b)                                                                            \
+    do {                                                                                         \
+        const auto &_a = (a);                                                                    \
+        const auto &_b = (b);                                                                    \
+        if (!(_a == _b))                                                                         \
+            fail(__FILE__, __LINE__, std::string("check failed: " #a " == " #b));               \
+    } while (false)
+
+std::string fixture(std::string_view name) {
+    std::ifstream input(std::filesystem::path(XEROTOP_SOURCE_DIR) / "cpp/common/tests/fixtures" /
+                            std::string(name),
+                        std::ios::binary);
+    std::ostringstream buffer;
+    buffer << input.rdbuf();
+    return buffer.str();
+}
+
+double panelInterval(const Config &config, std::string_view kind) {
+    for (const PanelConfig &panel : config.panel) {
+        if (panel.kind == kind)
+            return panel.interval;
+    }
+    return -1.0;
+}
+
+void testDefaults() {
+    const Config config = defaultConfig();
+    CHECK_EQ(config.theme, std::string("default"));
+    CHECK_EQ(config.panel.size(), std::size_t(13));
+    CHECK_EQ(config.panel.front().kind, std::string("header"));
+    CHECK_EQ(config.panel.back().kind, std::string("tray"));
+    CHECK_EQ(config.bar.thickness, 150);
+    CHECK_EQ(config.bar.length, BarLength::fullLength());
+    CHECK_EQ(config.bar.monitor, std::string("auto"));
+    CHECK_EQ(config.actions.mixer, std::string("pavucontrol"));
+    CHECK_EQ(panelInterval(config, "cpu"), 2.0);
+    CHECK_EQ(panelInterval(config, "top"), 2.0);
+    CHECK_EQ(panelInterval(config, "battery"), 10.0);
+    CHECK_EQ(panelInterval(config, "sensors"), 5.0);
+
+    Diagnostics diagnostics;
+    const Config empty = parseConfig(toml::table{}, &diagnostics, true);
+    CHECK(diagnostics.ok());
+    CHECK_EQ(empty, config);
+}
+
+void testStarterDocument() {
+    const std::string rustDefault = fixture("rust_default_config.toml");
+    Diagnostics diagnostics;
+    const Config config = parseConfigText(rustDefault, &diagnostics, true);
+    CHECK(diagnostics.ok());
+    CHECK_EQ(config.theme, std::string("default"));
+    CHECK_EQ(config.panel.size(), std::size_t(13));
+    CHECK_EQ(panelInterval(config, "cpu"), 2.0);
+    CHECK_EQ(panelInterval(config, "battery"), 10.0);
+    CHECK_EQ(panelInterval(config, "top"), 3.0);
+    CHECK_EQ(panelInterval(config, "net"), 1.0);
+    CHECK_EQ(config.panel.front().timeFormat, std::string("%I:%M %p"));
+    CHECK_EQ(config.bar.opacity, 0.88);
+
+    Diagnostics starterDiagnostics;
+    const Config starter = parseConfigText(defaultConfigToml(), &starterDiagnostics, true);
+    CHECK(starterDiagnostics.ok());
+    CHECK_EQ(starter, config);
+
+    // First-run defaults come from the starter document, so `top` is 3 s.
+    CHECK_EQ(panelInterval(starter, "top"), 3.0);
+}
+
+void testTolerantParsing() {
+    Diagnostics diagnostics;
+    const Config config = parseConfigText(fixture("tolerant_config.toml"), &diagnostics, true);
+    CHECK(diagnostics.ok());
+
+    CHECK_EQ(config.theme, std::string("gkrellm"));
+    CHECK_EQ(config.bar.edge, Edge::Top);
+    CHECK_EQ(config.bar.thickness, 42);
+    CHECK_EQ(config.bar.length, BarLength::pixels(600));
+    CHECK_EQ(config.bar.align, Align::End);
+    CHECK_EQ(config.bar.layer, Layer::Bottom);
+    CHECK_EQ(config.bar.monitor, std::string("1"));
+    CHECK_EQ(config.bar.smooth, false);
+    CHECK_EQ(config.bar.smoothBattery, true);
+    CHECK_EQ(config.bar.reverse, true);
+    CHECK_EQ(config.bar.cornerRadius, 8);
+    CHECK_EQ(config.bar.cornerMode, CornerMode::EdgeAware);
+    CHECK_EQ(config.bar.opacity, 0.5);
+
+    CHECK_EQ(config.font.small, std::optional<int>(9));
+    CHECK_EQ(config.font.normal, std::nullopt);
+    CHECK_EQ(config.font.large, std::optional<int>(20));
+    CHECK_EQ(config.power.batteryIntervalMultiplier, 3.5);
+
+    CHECK_EQ(config.temp.sensors.size(), std::size_t(2));
+    CHECK_EQ(config.temp.sensors[0].label, std::string("cpu"));
+    CHECK_EQ(config.temp.sensors[1].fanMax, 1800.0);
+
+    CHECK_EQ(config.header.size(), std::size_t(2));
+    CHECK_EQ(config.header[0].slot, HeaderSlot::TimeLeft);
+    CHECK_EQ(config.header[1].slot, HeaderSlot::DateRight);
+    CHECK_EQ(config.header[1].command, std::string("lock"));
+    CHECK_EQ(config.header[1].color, std::string());
+
+    CHECK_EQ(config.themeSwitch.autoSwitch, true);
+    CHECK_EQ(config.themeSwitch.light, std::string("breeze-light"));
+
+    CHECK_EQ(config.panel.size(), std::size_t(4));
+    CHECK_EQ(config.panel[0].kind, std::string("clock"));
+    CHECK_EQ(config.panel[0].interval, 0.5);
+    CHECK_EQ(config.panel[0].showLabel, false);
+    CHECK_EQ(config.panel[1].core, 0);
+    CHECK_EQ(config.panel[2].count, std::optional<std::size_t>(7));
+    CHECK_EQ(config.panel[2].columns, std::optional<int>(2));
+    CHECK_EQ(config.panel[2].showLoad, true);
+    CHECK_EQ(config.panel[3].humanReadable, std::optional<bool>(false));
+    CHECK_EQ(config.panel[3].graphHeight, std::optional<int>(30));
+    CHECK_EQ(config.panel[3].graphWindow, std::optional<double>(90.5));
+    CHECK_EQ(config.panel[3].graphWidth, std::optional<int>(80));
+
+    Diagnostics roundTripDiagnostics;
+    const Config roundTripped =
+        parseConfigText(toTomlText(config), &roundTripDiagnostics, true);
+    CHECK(roundTripDiagnostics.ok());
+    CHECK_EQ(roundTripped, config);
+}
+
+void testStrictAndLenientFailures() {
+    {
+        Diagnostics diagnostics;
+        const Config config = parseConfigText("[bar]\nthickness = \"huge\"\n", &diagnostics, true);
+        CHECK(!diagnostics.ok());
+        CHECK_EQ(config.bar.thickness, 150);
+    }
+    {
+        Diagnostics diagnostics;
+        const Config config =
+            parseConfigText("[bar]\nthickness = \"huge\"\n", &diagnostics, false);
+        CHECK(diagnostics.ok());
+        CHECK_EQ(config.bar.thickness, 150);
+    }
+    {
+        // The bad field falls back, but every panel survives.
+        const std::string text = "[[panel]]\ntype = \"cpu\"\nshow_label = \"x\"\n"
+                                 "[[panel]]\ntype = \"cores\"\nshow_label = \"x\"\n"
+                                 "[[panel]]\ntype = \"uptime\"\nshow_label = \"x\"\n";
+        Diagnostics strictDiagnostics;
+        parseConfigText(text, &strictDiagnostics, true);
+        CHECK(!strictDiagnostics.ok());
+
+        Diagnostics diagnostics;
+        const Config config = parseConfigText(text, &diagnostics, false);
+        CHECK(diagnostics.ok());
+        CHECK_EQ(config.panel.size(), std::size_t(3));
+        CHECK_EQ(config.panel[0].kind, std::string("cpu"));
+        CHECK_EQ(config.panel[1].kind, std::string("cores"));
+        CHECK_EQ(config.panel[2].kind, std::string("uptime"));
+        CHECK_EQ(config.panel[0].showLabel, true);
+    }
+    {
+        // A bad section must not cost the panels.
+        const std::string text = "[bar]\nthickness = \"huge\"\n"
+                                 "[[panel]]\ntype = \"cpu\"\n"
+                                 "[[panel]]\ntype = \"cores\"\n";
+        Diagnostics diagnostics;
+        const Config config = parseConfigText(text, &diagnostics, false);
+        CHECK(diagnostics.ok());
+        CHECK_EQ(config.panel.size(), std::size_t(2));
+        CHECK_EQ(config.bar.thickness, 150);
+    }
+    {
+        // Unknown enum values are strict errors but lenient defaults.
+        Diagnostics strictDiagnostics;
+        parseConfigText("[bar]\nedge = \"diagonal\"\n", &strictDiagnostics, true);
+        CHECK(!strictDiagnostics.ok());
+        Diagnostics diagnostics;
+        const Config config = parseConfigText("[bar]\nedge = \"diagonal\"\n", &diagnostics, false);
+        CHECK(diagnostics.ok());
+        CHECK_EQ(config.bar.edge, Edge::Right);
+    }
+}
+
+void testEnumAndLengthParsing() {
+    const auto bar = [](std::string_view value) {
+        Diagnostics diagnostics;
+        const Config config = parseConfigText(std::string("[bar]\nlength = ") + std::string(value),
+                                              &diagnostics, true);
+        CHECK(diagnostics.ok());
+        return config.bar.length;
+    };
+    CHECK_EQ(bar("\"full\""), BarLength::fullLength());
+    CHECK_EQ(bar("\"max\""), BarLength::fullLength());
+    CHECK_EQ(bar("\"anything\""), BarLength::fullLength());
+    CHECK_EQ(bar("600"), BarLength::pixels(600));
+    CHECK_EQ(bar("0"), BarLength::fullLength());
+    CHECK_EQ(bar("-5"), BarLength::fullLength());
+
+    CHECK_EQ(tomlName(Edge::Bottom), std::string_view("bottom"));
+    CHECK_EQ(edgeFromToml("top"), std::optional<Edge>(Edge::Top));
+    CHECK_EQ(kernelFormatFromToml("os-short"), std::optional<KernelFormat>(KernelFormat::OsShort));
+    CHECK_EQ(cornerModeFromToml("edgeaware"), std::optional<CornerMode>(CornerMode::EdgeAware));
+    CHECK_EQ(headerSlotFromToml("time-left"), std::optional<HeaderSlot>(HeaderSlot::TimeLeft));
+    CHECK_EQ(layerFromToml("overlay"), std::optional<Layer>(Layer::Overlay));
+}
+
+void testThemes() {
+    const Theme defaults = defaultTheme();
+    CHECK_EQ(defaults.fontFamily, std::string("FiraCode Nerd Font Mono"));
+    CHECK_EQ(defaults.background, std::string("#101014"));
+    CHECK_EQ(defaults.fontNormal, 12);
+    CHECK_EQ(defaults.graphBackgroundOpacity, 0.25);
+    CHECK_EQ(defaults.sensors, std::nullopt);
+    CHECK_EQ(defaults.header, std::nullopt);
+
+    CHECK_EQ(resolveTheme("default"), defaults);
+    CHECK_EQ(resolveTheme("../../etc/passwd"), defaults);
+    CHECK_EQ(resolveTheme("not-a-theme"), defaults);
+
+    const Theme gkrellm = resolveTheme("gkrellm");
+    CHECK(!(gkrellm == defaults));
+
+    const std::vector<std::string> names = listThemeNames();
+    CHECK(!names.empty());
+    CHECK_EQ(names.front(), std::string("default"));
+    const auto contains = [&names](std::string_view name) {
+        return std::find(names.begin(), names.end(), name) != names.end();
+    };
+    CHECK(contains("breeze"));
+    CHECK(contains("breeze-light"));
+    CHECK(contains("gkrellm"));
+    CHECK(contains("nyz"));
+
+    Diagnostics diagnostics;
+    const Theme roundTripped = parseThemeText(toTomlText(gkrellm), &diagnostics, true);
+    CHECK(diagnostics.ok());
+    CHECK_EQ(roundTripped, gkrellm);
+
+    Theme bundled = defaults;
+    bundled.sensors = std::vector<TempSensor>{
+        TempSensor{"k10temp", "temp1", "cpu", "#ff0000", 0.0},
+    };
+    bundled.header = std::vector<HeaderButton>{
+        HeaderButton{HeaderSlot::TimeLeft, "X", "@menu", "#ffffff"},
+    };
+    Diagnostics bundledDiagnostics;
+    const Theme bundledRoundTrip =
+        parseThemeText(toTomlText(bundled), &bundledDiagnostics, true);
+    CHECK(bundledDiagnostics.ok());
+    CHECK_EQ(bundledRoundTrip, bundled);
+    CHECK_EQ(bundledRoundTrip.sensors, bundled.sensors);
+    CHECK_EQ(bundledRoundTrip.header, bundled.header);
+
+    CHECK_EQ(parseHex("#ff8800"), (std::array<int, 3>{255, 136, 0}));
+    CHECK_EQ(parseHex("ff8800"), (std::array<int, 3>{255, 136, 0}));
+    CHECK_EQ(parseHex("nope"), (std::array<int, 3>{128, 128, 128}));
+    CHECK_EQ(parseHex("#fff"), (std::array<int, 3>{128, 128, 128}));
+    CHECK_EQ(normalizeHex("nope"), std::string("#808080"));
+    CHECK_EQ(lightenHex("#000000", 1.0), std::string("#ffffff"));
+    CHECK_EQ(lightenHex("#3366cc", 0.0), std::string("#3366cc"));
+    const std::string sanitized = sanitizeFont("Evil\"; } * { color: red; }");
+    for (char c : {'"', '\\', ';', '{', '}', '\n', '\r'})
+        CHECK(sanitized.find(c) == std::string::npos);
+
+    CHECK(isValidThemeName("nord"));
+    CHECK(isValidThemeName("my_theme-2"));
+    CHECK(!isValidThemeName(""));
+    CHECK(!isValidThemeName("../etc/passwd"));
+    CHECK(!isValidThemeName("a/b"));
+    CHECK(!isValidThemeName("a.b"));
+    CHECK(!isValidThemeName("has space"));
+
+    const Palette palette = defaults.palette();
+    CHECK(std::abs(palette.green.r - 0.4) < 0.01);
+    CHECK(std::abs(palette.green.g - 1.0) < 0.01);
+    CHECK(std::abs(palette.green.a - 0.9) < 0.001);
+    const Palette fallback = defaultPalette();
+    CHECK(std::abs(fallback.green.r - 0.40) < 1e-9);
+    CHECK(std::abs(fallback.amber.g - 0.75) < 1e-9);
+
+    CHECK_EQ(themeColor(defaults, "background"), std::string("#101014"));
+    Theme edited = defaults;
+    setThemeColor(edited, "background", "#123456");
+    CHECK_EQ(edited.background, std::string("#123456"));
+    setThemeColor(edited, "unknown", "#ffffff");
+    CHECK_EQ(edited.background, std::string("#123456"));
+}
+
+void testPanelKindsAndHeader() {
+    const auto &kinds = panelKinds();
+    CHECK_EQ(kinds.size(), std::size_t(19));
+    for (std::size_t i = 0; i < kinds.size(); ++i) {
+        for (std::size_t j = i + 1; j < kinds.size(); ++j)
+            CHECK(kinds[i].id != kinds[j].id);
+    }
+    CHECK(hasGraph("cpu"));
+    CHECK(!hasGraph("clock"));
+    CHECK(hasLabelToggle("cores"));
+    CHECK(!hasLabelToggle("tray"));
+
+    const PanelConfig cpu = defaultPanel("cpu");
+    CHECK_EQ(cpu.kind, std::string("cpu"));
+    CHECK_EQ(cpu.interval, 1.0);
+    CHECK_EQ(cpu.graph, true);
+    CHECK_EQ(cpu.showLabel, true);
+    CHECK_EQ(cpu.core, -1);
+    CHECK_EQ(defaultPanel("not-a-panel").kind, std::string("header"));
+    CHECK_EQ(defaultPanelToml("cpu"), std::string("type = \"cpu\""));
+
+    CHECK_EQ(headerGlyphs().size(), std::size_t(20));
+    for (std::size_t i = 0; i < headerGlyphs().size(); ++i) {
+        CHECK(!headerGlyphs()[i].glyph.empty());
+        for (std::size_t j = i + 1; j < headerGlyphs().size(); ++j)
+            CHECK(headerGlyphs()[i].name != headerGlyphs()[j].name);
+    }
+    CHECK_EQ(defaultGlyph("@menu"), std::string("\uF011"));
+    CHECK_EQ(defaultGlyph("systemctl reboot"), std::string("\uF021"));
+    CHECK_EQ(defaultGlyph("loginctl lock-session"), std::string("\uF023"));
+    CHECK_EQ(defaultGlyph(""), std::string());
+
+    Actions actions;
+    actions.lock = "my-lock";
+    const std::vector<HeaderButton> buttons = defaultHeaderButtons(actions);
+    CHECK_EQ(buttons.size(), std::size_t(2));
+    CHECK_EQ(buttons[1].slot, HeaderSlot::TimeRight);
+    CHECK_EQ(buttons[1].command, std::string("my-lock"));
+}
+
+void testSensors() {
+    CHECK_EQ(inputKind("temp1"), SensorKind::Temp);
+    CHECK_EQ(inputKind("fan2"), SensorKind::Fan);
+    CHECK_EQ(inputKind("in0"), SensorKind::Voltage);
+    CHECK_EQ(inputKind("power1"), SensorKind::Temp);
+    CHECK_EQ(AVG_CHIP, std::string_view("@avg"));
+}
+
+void testTierClassification() {
+    const Config base = defaultConfig();
+    const Theme baseTheme = defaultTheme();
+
+    CHECK(needs(base, baseTheme, base, baseTheme).empty());
+
+    const auto classify = [&](auto mutate) {
+        Config changed = base;
+        Theme theme = baseTheme;
+        mutate(changed, theme);
+        return needs(base, baseTheme, changed, theme);
+    };
+
+    CHECK_EQ(classify([](Config &c, Theme &) { c.bar.opacity = 0.4; }),
+             (Needs{.restyle = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.bar.cornerRadius = 8; }),
+             (Needs{.restyle = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.bar.cornerMode = CornerMode::EdgeAware; }),
+             (Needs{.restyle = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.bar.thickness += 1; }),
+             (Needs{.relayout = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.bar.length = BarLength::pixels(600); }),
+             (Needs{.restyle = true, .relayout = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.bar.align = Align::End; }),
+             (Needs{.restyle = true, .relayout = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.bar.edge = Edge::Top; }),
+             (Needs{.full = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.bar.reverse = !c.bar.reverse; }),
+             (Needs{.full = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.bar.graphGamma += 0.5; }),
+             (Needs{.full = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.bar.meterThickness += 1; }),
+             (Needs{.full = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.bar.smooth = !c.bar.smooth; }),
+             (Needs{.smooth = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.bar.smoothBattery = !c.bar.smoothBattery; }),
+             (Needs{.smooth = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.mail.command += " --new"; }),
+             (Needs{.mail = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.power.batteryIntervalMultiplier += 0.5; }),
+             (Needs{.full = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.themeSwitch.autoSwitch = true; }),
+             (Needs{.themeSync = true}));
+    CHECK_EQ(classify([](Config &, Theme &t) { t.background = "#123456"; }),
+             (Needs{.restyle = true}));
+    CHECK_EQ(classify([](Config &, Theme &t) { t.fontFamily = "Other"; }),
+             (Needs{.restyle = true}));
+    CHECK_EQ(classify([](Config &, Theme &t) { t.cyan = "#000000"; }),
+             (Needs{.full = true}));
+    CHECK_EQ(classify([](Config &, Theme &t) { t.header = std::vector<HeaderButton>{}; }),
+             (Needs{.full = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.theme = "nyz"; }), Needs{});
+    CHECK_EQ(classify([](Config &c, Theme &) { c.panel[0].interval += 1.0; }),
+             (Needs{.full = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) {
+                 c.temp.sensors.push_back(TempSensor{"k10temp", "temp1", "", "", 0.0});
+             }),
+             (Needs{.full = true}));
+    CHECK_EQ(classify([](Config &c, Theme &) { c.weather.location += "x"; }),
+             (Needs{.full = true}));
+
+    {
+        Config withHeader = base;
+        withHeader.header = std::vector<HeaderButton>{
+            HeaderButton{HeaderSlot::TimeLeft, "I", "lock", ""},
+        };
+        Config changed = withHeader;
+        changed.header[0].command = "loginctl lock-session";
+        CHECK_EQ(needs(withHeader, baseTheme, changed, baseTheme), (Needs{.header = true}));
+        changed = withHeader;
+        changed.header[0].icon = "J";
+        CHECK_EQ(needs(withHeader, baseTheme, changed, baseTheme), (Needs{.full = true}));
+    }
+
+    {
+        Config config = base;
+        Theme theme = baseTheme;
+        const auto [next, classification] = selectTheme(config, theme, "gkrellm");
+        CHECK_EQ(config.theme, std::string("gkrellm"));
+        CHECK_EQ(next, resolveTheme("gkrellm"));
+        CHECK(classification.full);
+    }
+}
+
+void testPathsAndImport() {
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "xerotop-qt-common-test";
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    std::filesystem::create_directories(root / "xerotop" / "themes", error);
+    {
+        std::ofstream config(root / "xerotop" / "config.toml");
+        config << "theme = \"gkrellm\"\n";
+        std::ofstream theme(root / "xerotop" / "themes" / "mine.toml");
+        theme << defaultConfigToml();
+    }
+
+    const std::string oldXdg = std::getenv("XDG_CONFIG_HOME") ? std::getenv("XDG_CONFIG_HOME") : "";
+    setenv("XDG_CONFIG_HOME", root.c_str(), 1);
+
+    CHECK_EQ(configDir(), root / "xerotop-qt");
+    CHECK_EQ(configPath(), root / "xerotop-qt" / "config.toml");
+    CHECK_EQ(backupPath(), root / "xerotop-qt" / "config.toml.bak");
+    CHECK_EQ(themesDir(), root / "xerotop-qt" / "themes");
+
+    CHECK(importLegacyConfig());
+    CHECK(std::filesystem::exists(root / "xerotop-qt" / "config.toml"));
+    CHECK(std::filesystem::exists(root / "xerotop-qt" / "themes" / "mine.toml"));
+    CHECK(!importLegacyConfig());
+
+    if (oldXdg.empty())
+        unsetenv("XDG_CONFIG_HOME");
+    else
+        setenv("XDG_CONFIG_HOME", oldXdg.c_str(), 1);
+    std::filesystem::remove_all(root, error);
+}
+
+void testLoadWritesStarter() {
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "xerotop-qt-load-test";
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+
+    const std::string oldXdg = std::getenv("XDG_CONFIG_HOME") ? std::getenv("XDG_CONFIG_HOME") : "";
+    setenv("XDG_CONFIG_HOME", root.c_str(), 1);
+
+    Diagnostics diagnostics;
+    const Config config = loadConfig(&diagnostics);
+    CHECK(diagnostics.ok());
+    CHECK(std::filesystem::exists(configPath()));
+    CHECK_EQ(panelInterval(config, "top"), 3.0);
+
+    // A corrupt document is backed up and salvaged without losing panels.
+    {
+        std::ofstream out(configPath(), std::ios::trunc);
+        out << "[bar]\nthickness = \"huge\"\n[[panel]]\ntype = \"cpu\"\n";
+    }
+    Diagnostics salvageDiagnostics;
+    const Config salvaged = loadConfig(&salvageDiagnostics);
+    CHECK(!salvageDiagnostics.ok());
+    CHECK_EQ(salvaged.panel.size(), std::size_t(1));
+    CHECK_EQ(salvaged.bar.thickness, 150);
+    CHECK(std::filesystem::exists(backupPath()));
+
+    // Saving rejects a strictly invalid document and does not touch the file.
+    const SaveResult rejected = saveConfigText("[bar]\nthickness = \"huge\"\n");
+    CHECK(!rejected.ok);
+    CHECK(!rejected.error.empty());
+    const SaveResult saved = saveConfigText("theme = \"nyz\"\n");
+    CHECK(saved.ok);
+    CHECK_EQ(saved.path, configPath());
+
+    if (oldXdg.empty())
+        unsetenv("XDG_CONFIG_HOME");
+    else
+        setenv("XDG_CONFIG_HOME", oldXdg.c_str(), 1);
+    std::filesystem::remove_all(root, error);
+}
+
+} // namespace
+
+int main() {
+    testDefaults();
+    testStarterDocument();
+    testTolerantParsing();
+    testStrictAndLenientFailures();
+    testEnumAndLengthParsing();
+    testThemes();
+    testPanelKindsAndHeader();
+    testSensors();
+    testTierClassification();
+    testPathsAndImport();
+    testLoadWritesStarter();
+
+    if (g_failures != 0) {
+        std::cerr << g_failures << " check(s) failed\n";
+        return 1;
+    }
+    std::cout << "all common checks passed\n";
+    return 0;
+}

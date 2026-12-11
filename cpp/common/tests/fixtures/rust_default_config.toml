@@ -1,0 +1,108 @@
+# xerotop — system monitor config (TOML, stable by design)
+
+# Visual theme (colors + font). "default" = built-in; any other name loads
+# ~/.config/xerotop/themes/<name>.toml. Edit colors live in the prefs GUI.
+theme = "default"
+
+[bar]
+edge = "right"      # left | right | top | bottom  (left/right = vertical bar)
+thickness = 150     # px: width for vertical bars, height for horizontal
+length = "full"     # "full"/"max" to fill the edge, or a pixel count (e.g. 600)
+align = "center"    # start | center | end  (only used when length is fixed)
+layer = "top"       # top | bottom | background | overlay  (bottom = windows over bar)
+monitor = "auto"      # connector name (e.g. "DP-1", "eDP-1") or "auto"
+reverse = false     # reverse panel order (handy on horizontal bars: clock at the end)
+smooth = true       # continuous graph scrolling on AC; false = stepped (less battery)
+smooth_battery = false  # smooth scrolling while on battery (default off = no per-frame wakeups)
+graph_gamma = 1.0   # autoscaled-graph spikiness; 1.0 = ewwii, >1 sharper peaks
+opacity = 0.88      # background opacity: 0.0 transparent .. 1.0 opaque
+corner_radius = 0   # px; 0 = square corners
+corner_mode = "uniform"  # uniform | oppositeedges | edgeaware
+                         #   oppositeedges = both corners away from the docked edge
+                         #   edgeaware     = only corners touching no screen edge
+
+[power]
+# On battery, multiply every panel's update interval by this (saves wakeups).
+battery_interval_multiplier = 2.0
+
+[tray]
+columns = 8         # max tray icons per row before wrapping
+icon_size = 18      # tray icon size in px
+
+# Header buttons run these on click (one-shot, not polled).
+[actions]
+lock = "loginctl lock-session"
+logout = "loginctl terminate-session \"$XDG_SESSION_ID\""
+reboot = "systemctl reboot"
+shutdown = "systemctl poweroff"
+mixer = "pavucontrol"   # launched when the volume meter is right-clicked
+
+# Panels render top-to-bottom (vertical) or left-to-right (horizontal).
+# interval is seconds and may be fractional (e.g. 0.5 = 2 samples/sec).
+[[panel]]
+type = "header"            # power button | clock | lock button
+interval = 1
+time_format = "%I:%M %p"   # 12-hour AM/PM; use "%H:%M" for 24-hour
+date_format = "%a %d %b"
+
+[[panel]]
+type = "cpu"
+interval = 2
+graph = true
+# graph_height = 24  # px (optional)
+# graph_window = 60  # seconds of history shown (optional)
+# graph_width  = 80  # px, horizontal bars only (fixed so values can't resize it)
+
+[[panel]]
+type = "memory"
+interval = 2
+graph = true
+
+[[panel]]
+type = "gpu"
+interval = 2
+graph = true
+
+[[panel]]
+type = "disk"
+interval = 2
+graph = true
+
+[[panel]]
+type = "net"
+interval = 1
+graph = true
+
+[[panel]]
+type = "sensors"
+interval = 5
+graph = true
+
+[[panel]]
+type = "battery"
+interval = 10
+
+[[panel]]
+type = "volume"
+interval = 1
+
+[[panel]]
+type = "brightness"
+interval = 1
+
+[[panel]]
+type = "top"
+interval = 3
+# count = 5          # processes shown
+# columns = 1        # horizontal bars: items per column before wrapping
+# show_label = true  # the "TOP" header
+
+[[panel]]
+type = "tasks"      # open windows via wlr-foreign-toplevel
+# icons_only = false # true = dock-style icon grid (titles on hover), no text
+# columns = 1        # icons per row before wrapping (icons_only mode)
+# icon_size = 16     # app-icon size in px
+# show_label = true  # the "TASKS" header row
+
+[[panel]]
+type = "tray"       # system tray (StatusNotifier)
