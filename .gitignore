@@ -10,3 +10,6 @@ packaging/*/xerotop/
 
 # Qt prefs build tree
 /qt-prefs/build/
+
+# Top-level CMake build tree (xerotop-qt)
+/build/

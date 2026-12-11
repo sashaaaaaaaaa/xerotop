@@ -1,0 +1,182 @@
+#include "style.h"
+
+#include <algorithm>
+#include <cmath>
+#include <sstream>
+
+namespace xerotop {
+namespace {
+
+std::string rgba(std::string_view hex, double alpha) {
+    const auto [r, g, b] = parseHex(hex);
+    const int a = static_cast<int>(std::lround(std::clamp(alpha, 0.0, 1.0) * 255.0));
+    std::ostringstream out;
+    out << "rgba(" << r << ',' << g << ',' << b << ',' << a << ')';
+    return out.str();
+}
+
+int clampFont(int value) { return std::clamp(value, 4, 96); }
+
+} // namespace
+
+BarCorners barCorners(const BarConfig &bar) {
+    const int radius = std::max(0, bar.cornerRadius);
+    if (radius == 0)
+        return {};
+    switch (bar.cornerMode) {
+    case CornerMode::Uniform:
+        return {radius, radius, radius, radius};
+    case CornerMode::OppositeEdges:
+        switch (bar.edge) {
+        case Edge::Left: return {0, radius, 0, radius};
+        case Edge::Right: return {radius, 0, radius, 0};
+        case Edge::Top: return {0, 0, radius, radius};
+        case Edge::Bottom: return {radius, radius, 0, 0};
+        }
+        break;
+    case CornerMode::EdgeAware: {
+        // A corner rounds only when it touches no screen edge: neither the
+        // docked edge nor a perpendicular end that reaches one. This mirrors
+        // Theme::css() in the Rust common crate.
+        bool dockedTopLeft = false;
+        bool dockedTopRight = false;
+        bool dockedBottomLeft = false;
+        bool dockedBottomRight = false;
+        switch (bar.edge) {
+        case Edge::Right: dockedTopRight = dockedBottomRight = true; break;
+        case Edge::Left: dockedTopLeft = dockedBottomLeft = true; break;
+        case Edge::Top: dockedTopLeft = dockedTopRight = true; break;
+        case Edge::Bottom: dockedBottomLeft = dockedBottomRight = true; break;
+        }
+
+        const bool lengthFull = bar.length.full;
+        bool startTouches = true;
+        bool endTouches = true;
+        if (!lengthFull) {
+            switch (bar.align) {
+            case Align::Start: startTouches = true; endTouches = false; break;
+            case Align::End: startTouches = false; endTouches = true; break;
+            case Align::Center: startTouches = false; endTouches = false; break;
+            }
+        }
+
+        const bool vertical = bar.edge == Edge::Left || bar.edge == Edge::Right;
+        bool perpTopLeft = startTouches;
+        bool perpTopRight = startTouches;
+        bool perpBottomLeft = endTouches;
+        bool perpBottomRight = endTouches;
+        if (!vertical) {
+            perpTopRight = endTouches;
+            perpBottomLeft = startTouches;
+            perpBottomRight = endTouches;
+        }
+
+        const auto round = [radius](bool touches) { return touches ? 0 : radius; };
+        return {
+            round(dockedTopLeft || perpTopLeft),
+            round(dockedTopRight || perpTopRight),
+            round(dockedBottomLeft || perpBottomLeft),
+            round(dockedBottomRight || perpBottomRight),
+        };
+    }
+    }
+    return {};
+}
+
+QColor barBackground(const Theme &theme, const Config &config) {
+    const auto [r, g, b] = parseHex(theme.background);
+    QColor color(r, g, b);
+    color.setAlphaF(std::clamp(config.bar.opacity, 0.0, 1.0));
+    return color;
+}
+
+QFont barFont(const Theme &theme, const Config &config) {
+    QFont font(QString::fromStdString(sanitizeFont(theme.fontFamily)));
+    font.setStyleHint(QFont::Monospace);
+    font.setFixedPitch(true);
+    const int size = config.font.normal ? *config.font.normal : theme.fontNormal;
+    font.setPixelSize(clampFont(size));
+    return font;
+}
+
+QString buildStylesheet(const Theme &theme, const Config &config) {
+    Theme effective = theme;
+    if (config.font.small)
+        effective.fontSmall = *config.font.small;
+    if (config.font.normal)
+        effective.fontNormal = *config.font.normal;
+    if (config.font.large)
+        effective.fontLarge = *config.font.large;
+
+    const std::string font = sanitizeFont(effective.fontFamily);
+    const std::string label = normalizeHex(effective.label);
+    const std::string value = normalizeHex(effective.foreground);
+    const std::string muted = normalizeHex(effective.muted);
+    const std::string icon = lightenHex(effective.label, 0.12);
+    const std::string bright = lightenHex(effective.foreground, 0.3);
+
+    std::ostringstream css;
+    // The root fill is painted by BarWindow::paintEvent (rounded path), not by
+    // QSS: a top-level translucent widget does not reliably paint a stylesheet
+    // background, and the rounded path gives us the corner shape directly.
+    css << "QWidget[role=\"panel\"] {\n"
+        << "    background: transparent;\n"
+        << "}\n"
+        << "QLabel[role=\"label\"] {\n"
+        << "    font-family: \"" << font << "\", monospace;\n"
+        << "    font-weight: bold;\n"
+        << "    color: " << label << ";\n"
+        << "}\n"
+        << "QLabel[role=\"value\"] {\n"
+        << "    font-family: \"" << font << "\", monospace;\n"
+        << "    color: " << value << ";\n"
+        << "}\n"
+        << "QLabel[role=\"sub\"] {\n"
+        << "    font-size: " << clampFont(effective.fontSmall) << "px;\n"
+        << "    color: " << muted << ";\n"
+        << "}\n"
+        << "QLabel[fs=\"s\"] { font-size: " << clampFont(effective.fontSmall) << "px; }\n"
+        << "QLabel[fs=\"m\"] { font-size: " << clampFont(effective.fontNormal) << "px; }\n"
+        << "QLabel[fs=\"l\"] { font-size: " << clampFont(effective.fontLarge) << "px; }\n"
+        << "QLabel[fc=\"muted\"] { color: " << muted << "; }\n"
+        << "QLabel[fc=\"label\"] { color: " << label << "; }\n"
+        << "QLabel[fc=\"value\"] { color: " << value << "; }\n"
+        << "QLabel[role=\"clock-time\"] {\n"
+        << "    font-family: \"" << font << "\", monospace;\n"
+        << "    font-weight: bold;\n"
+        << "    font-size: " << clampFont(effective.fontLarge) << "px;\n"
+        << "    color: " << label << ";\n"
+        << "}\n"
+        << "QLabel[role=\"clock-ampm\"] {\n"
+        << "    font-size: " << clampFont(effective.fontSmall) << "px;\n"
+        << "    color: " << value << ";\n"
+        << "}\n"
+        << "QLabel[role=\"clock-date\"] {\n"
+        << "    font-size: " << clampFont(effective.fontSmall) << "px;\n"
+        << "    color: " << value << ";\n"
+        << "}\n"
+        << "QLabel[role=\"clock-daynum\"] {\n"
+        << "    font-weight: bold;\n"
+        << "    font-size: " << clampFont(effective.fontNormal) << "px;\n"
+        << "    color: " << label << ";\n"
+        << "}\n"
+        << "QToolButton[role=\"hbtn\"] {\n"
+        << "    background: transparent;\n"
+        << "    border: none;\n"
+        << "    padding: 0 4px;\n"
+        << "    color: " << label << ";\n"
+        << "    font-size: 17px;\n"
+        << "}\n"
+        << "QToolButton[role=\"hbtn\"]:hover { color: " << bright << "; }\n"
+        << "QWidget[role=\"graph\"] {\n"
+        << "    background-color: "
+        << rgba(effective.graphBackground, effective.graphBackgroundOpacity) << ";\n"
+        << "}\n"
+        << "QLabel[role=\"meter-icon\"] {\n"
+        << "    color: " << icon << ";\n"
+        << "    font-size: 20px;\n"
+        << "}\n";
+    return QString::fromStdString(css.str());
+}
+
+} // namespace xerotop

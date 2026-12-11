@@ -1,0 +1,356 @@
+#include "bar_window.h"
+
+#include <algorithm>
+#include <iostream>
+
+#include <LayerShellQt/window.h>
+
+#include <QApplication>
+#include <QBoxLayout>
+#include <QContextMenuEvent>
+#include <QGuiApplication>
+#include <QMenu>
+#include <QPainter>
+#include <QPainterPath>
+#include <QScreen>
+#include <QWindow>
+
+#include "panels/panel.h"
+#include "platform/power.h"
+#include "style.h"
+
+namespace xerotop {
+namespace {
+
+bool isHorizontal(Edge edge) { return edge == Edge::Top || edge == Edge::Bottom; }
+
+/// Clockwise rounded path with independent corner radii.
+QPainterPath roundedPath(const QRectF &rect, BarCorners corners) {
+    const qreal maxRadius = std::min(rect.width(), rect.height()) / 2.0;
+    const qreal tl = std::clamp<qreal>(corners.topLeft, 0, maxRadius);
+    const qreal tr = std::clamp<qreal>(corners.topRight, 0, maxRadius);
+    const qreal bl = std::clamp<qreal>(corners.bottomLeft, 0, maxRadius);
+    const qreal br = std::clamp<qreal>(corners.bottomRight, 0, maxRadius);
+
+    const qreal left = rect.left();
+    const qreal top = rect.top();
+    const qreal right = rect.right();
+    const qreal bottom = rect.bottom();
+
+    QPainterPath path;
+    path.moveTo(left + tl, top);
+    path.lineTo(right - tr, top);
+    if (tr > 0)
+        path.arcTo(QRectF(right - 2 * tr, top, 2 * tr, 2 * tr), 90, -90);
+    path.lineTo(right, bottom - br);
+    if (br > 0)
+        path.arcTo(QRectF(right - 2 * br, bottom - 2 * br, 2 * br, 2 * br), 0, -90);
+    path.lineTo(left + bl, bottom);
+    if (bl > 0)
+        path.arcTo(QRectF(left, bottom - 2 * bl, 2 * bl, 2 * bl), 270, -90);
+    path.lineTo(left, top + tl);
+    if (tl > 0)
+        path.arcTo(QRectF(left, top, 2 * tl, 2 * tl), 180, -90);
+    path.closeSubpath();
+    return path;
+}
+
+LayerShellQt::Window::Layer shellLayer(Layer layer) {
+    switch (layer) {
+    case Layer::Background: return LayerShellQt::Window::LayerBackground;
+    case Layer::Bottom: return LayerShellQt::Window::LayerBottom;
+    case Layer::Top: return LayerShellQt::Window::LayerTop;
+    case Layer::Overlay: return LayerShellQt::Window::LayerOverlay;
+    }
+    return LayerShellQt::Window::LayerTop;
+}
+
+} // namespace
+
+BarWindow::BarWindow(BarController *controller, QWidget *parent)
+    : QWidget(parent), m_controller(controller), m_scheduler(this) {
+    setObjectName(QStringLiteral("barRoot"));
+    setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+    setAttribute(Qt::WA_TranslucentBackground);
+    setAttribute(Qt::WA_StyledBackground);
+    setAttribute(Qt::WA_NoSystemBackground);
+
+    m_layout = new QBoxLayout(QBoxLayout::TopToBottom, this);
+    m_layout->setContentsMargins(6, 6, 6, 6);
+    m_layout->setSpacing(2);
+
+    connect(m_controller, &BarController::stateChanged, this, &BarWindow::onControllerChanged);
+    connect(&m_scheduler, &PanelScheduler::ticked, this, &BarWindow::onTick);
+
+    // Create the native window now so layer-shell can attach before the first
+    // show: scope is consumed when the shell surface is created.
+    winId();
+    if (QWindow *handle = windowHandle()) {
+        connect(handle, &QWindow::screenChanged, this, &BarWindow::relayout);
+    }
+    connect(qGuiApp, &QGuiApplication::screenAdded, this, &BarWindow::relayout);
+    connect(qGuiApp, &QGuiApplication::screenRemoved, this, &BarWindow::relayout);
+
+    apply();
+}
+
+BarWindow::~BarWindow() { m_scheduler.stop(); }
+
+void BarWindow::showBar() {
+    winId();
+    configureShell();
+    show();
+}
+
+void BarWindow::clearPanels() {
+    m_scheduler.stop();
+    m_panels.clear();
+    while (QLayoutItem *item = m_layout->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+}
+
+void BarWindow::apply() {
+    m_scheduler.stop();
+    clearPanels();
+    restyle();
+    relayout();
+    rebuildPanels();
+}
+
+void BarWindow::restyle() {
+    const Config &config = m_controller->config();
+    const Theme &theme = m_controller->theme();
+    setFont(barFont(theme, config));
+    setStyleSheet(buildStylesheet(theme, config));
+    // The root fill is painted by paintEvent; a color/opacity/corner change is
+    // not necessarily visible to the style engine, so request a repaint.
+    update();
+}
+
+void BarWindow::relayout() {
+    const BarConfig &bar = m_controller->config().bar;
+    m_layout->setDirection(isHorizontal(bar.edge) ? QBoxLayout::LeftToRight
+                                                  : QBoxLayout::TopToBottom);
+    configureShell();
+}
+
+QScreen *BarWindow::targetScreen() const {
+    const std::string &monitor = m_controller->config().bar.monitor;
+    const QList<QScreen *> screens = QGuiApplication::screens();
+    if (monitor != "auto") {
+        const QString wanted = QString::fromStdString(monitor);
+        for (QScreen *screen : screens) {
+            if (screen->name() == wanted)
+                return screen;
+        }
+    }
+    if (QWindow *handle = windowHandle()) {
+        if (QScreen *screen = handle->screen())
+            return screen;
+    }
+    return screens.isEmpty() ? nullptr : screens.front();
+}
+
+void BarWindow::configureShell() {
+    QWindow *handle = windowHandle();
+    if (!handle) {
+        winId();
+        handle = windowHandle();
+    }
+    if (!handle)
+        return;
+
+    auto *shell = LayerShellQt::Window::get(handle);
+    if (!shell) {
+        std::cerr << "xerotop-qt: layer-shell is unavailable; falling back to a normal window\n";
+        return;
+    }
+
+    const BarConfig &bar = m_controller->config().bar;
+    const bool horizontal = isHorizontal(bar.edge);
+    QScreen *screen = targetScreen();
+
+    const int thickness = std::max(1, bar.thickness);
+    int length = std::max(1, bar.length.px);
+    if (bar.length.full) {
+        length = screen ? (horizontal ? screen->geometry().width() : screen->geometry().height())
+                        : thickness;
+        length = std::max(1, length);
+    }
+    const QSize desired = horizontal ? QSize(length, thickness) : QSize(thickness, length);
+
+    LayerShellQt::Window::Anchors anchors;
+    LayerShellQt::Window::Anchor main = LayerShellQt::Window::AnchorNone;
+    LayerShellQt::Window::Anchor start = LayerShellQt::Window::AnchorNone;
+    LayerShellQt::Window::Anchor end = LayerShellQt::Window::AnchorNone;
+    switch (bar.edge) {
+    case Edge::Right:
+        main = LayerShellQt::Window::AnchorRight;
+        start = LayerShellQt::Window::AnchorTop;
+        end = LayerShellQt::Window::AnchorBottom;
+        break;
+    case Edge::Left:
+        main = LayerShellQt::Window::AnchorLeft;
+        start = LayerShellQt::Window::AnchorTop;
+        end = LayerShellQt::Window::AnchorBottom;
+        break;
+    case Edge::Top:
+        main = LayerShellQt::Window::AnchorTop;
+        start = LayerShellQt::Window::AnchorLeft;
+        end = LayerShellQt::Window::AnchorRight;
+        break;
+    case Edge::Bottom:
+        main = LayerShellQt::Window::AnchorBottom;
+        start = LayerShellQt::Window::AnchorLeft;
+        end = LayerShellQt::Window::AnchorRight;
+        break;
+    }
+    anchors |= main;
+    if (bar.length.full) {
+        anchors |= start;
+        anchors |= end;
+    } else {
+        switch (bar.align) {
+        case Align::Start: anchors |= start; break;
+        case Align::End: anchors |= end; break;
+        case Align::Center: break;
+        }
+    }
+
+    const LayerShellQt::Window::Layer layer = shellLayer(bar.layer);
+    const int zone = (bar.layer == Layer::Top || bar.layer == Layer::Overlay) ? thickness : 0;
+
+    const bool unchanged = m_shellValid &&
+                           static_cast<int>(anchors.toInt()) == m_shellAnchors &&
+                           static_cast<int>(layer) == m_shellLayer && zone == m_shellZone &&
+                           desired == m_shellSize && screen == m_shellScreen;
+    if (!unchanged) {
+        shell->setScope(QStringLiteral("xerotop-qt"));
+        shell->setCloseOnDismissed(false);
+        shell->setActivateOnShow(false);
+        shell->setKeyboardInteractivity(
+            LayerShellQt::Window::KeyboardInteractivityNone);
+        shell->setLayer(layer);
+        shell->setAnchors(anchors);
+        shell->setExclusiveZone(zone);
+        shell->setWantsToBeOnActiveScreen(false);
+        if (screen)
+            shell->setScreen(screen);
+        shell->setDesiredSize(desired);
+
+        m_shellValid = true;
+        m_shellAnchors = anchors.toInt();
+        m_shellLayer = static_cast<int>(layer);
+        m_shellZone = zone;
+        m_shellSize = desired;
+        m_shellScreen = screen;
+    }
+
+    setFixedSize(desired);
+}
+
+void BarWindow::rebuildPanels() {
+    const Config &config = m_controller->config();
+    const Theme &theme = m_controller->theme();
+    const bool horizontal = isHorizontal(config.bar.edge);
+    const bool smooth = onBattery() ? config.bar.smoothBattery : config.bar.smooth;
+    PanelContext context{config, theme, horizontal, smooth, {}};
+    context.currentConfig = [this]() -> const Config & { return m_controller->config(); };
+
+    const auto build = [&](const PanelConfig &panelConfig) {
+        if (auto panel = buildPanel(panelConfig, context)) {
+            m_layout->addWidget(panel->widget);
+            m_panels.push_back(std::move(*panel));
+        }
+    };
+    if (config.bar.reverse) {
+        for (auto it = config.panel.rbegin(); it != config.panel.rend(); ++it)
+            build(*it);
+    } else {
+        for (const PanelConfig &panelConfig : config.panel)
+            build(panelConfig);
+    }
+
+    // GTK packs panels at the start of the box; the remainder of a full-length
+    // bar stays empty instead of stretching the panels to fill it.
+    m_layout->addStretch(1);
+
+    // Prime once so the bar is not blank before the first tick.
+    for (Panel &panel : m_panels) {
+        if (panel.update)
+            panel.update();
+    }
+
+    m_scheduler.start(&m_panels, config.power.batteryIntervalMultiplier, config.bar.smooth,
+                      config.bar.smoothBattery);
+}
+
+void BarWindow::onTick() {
+    // Cheap: configureShell caches identical requests, and this keeps the bar
+    // pinned when outputs are added, removed or resized.
+    relayout();
+}
+
+void BarWindow::onControllerChanged() {
+    const Needs needs = m_controller->pendingNeeds();
+    if (needs.full) {
+        apply();
+        return;
+    }
+    if (needs.restyle)
+        restyle();
+    if (needs.relayout)
+        relayout();
+    // `mail` and `header` edits are read live by their panels (the header
+    // command is resolved at click time), so they need no rebuild here.
+    if (needs.smooth) {
+        const BarConfig &bar = m_controller->config().bar;
+        const bool smooth = onBattery() ? bar.smoothBattery : bar.smooth;
+        for (Panel &panel : m_panels) {
+            if (panel.setSmooth)
+                panel.setSmooth(smooth);
+        }
+    }
+    // themeSync is driven by the app-level theme switcher (Phase 5).
+}
+
+void BarWindow::requestPreferences() { emit preferencesRequested(); }
+
+void BarWindow::paintEvent(QPaintEvent *) {
+    const BarConfig &bar = m_controller->config().bar;
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.fillPath(roundedPath(QRectF(rect()), barCorners(bar)),
+                     barBackground(m_controller->theme(), m_controller->config()));
+}
+
+void BarWindow::contextMenuEvent(QContextMenuEvent *event) {
+    // Only dead space: interactive panels own their right-clicks.
+    bool interactive = false;
+    for (QWidget *widget = childAt(event->pos()); widget && widget != this;
+         widget = widget->parentWidget()) {
+        if (widget->property("interactive").toBool()) {
+            interactive = true;
+            break;
+        }
+    }
+    if (interactive) {
+        event->ignore();
+        return;
+    }
+
+    QMenu menu(this);
+    QAction *preferences = menu.addAction(tr("Preferences"));
+    menu.addSeparator();
+    QAction *quit = menu.addAction(tr("Quit xerotop-qt"));
+    QAction *chosen = menu.exec(event->globalPos());
+    if (chosen == preferences)
+        requestPreferences();
+    else if (chosen == quit)
+        emit quitRequested();
+    event->accept();
+}
+
+} // namespace xerotop

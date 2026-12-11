@@ -12,11 +12,16 @@ PREFS_BIN   = $(PREFS_BUILD)/xerotop-prefs
 # Sibling copy the bar looks for when spawning prefs from a build tree.
 PREFS_STAGE = target/release/xerotop-prefs
 
+# C++/Qt bar under development (Phase 3+). The GTK bar stays the default until
+# the port reaches parity; `run-qt` is the opt-in way to try the Qt bar.
+QT_BUILD = build
+QT_BIN   = $(QT_BUILD)/cpp/app/xerotop-qt
+
 # Static landing page (www/) -> the kabyhills box, served at xerotop.com via Cloudflare.
 SITE_HOST ?= kh
 SITE_ROOT ?= /srv/www/xerotop
 
-.PHONY: build bar prefs run restart install uninstall link unlink debug check fmt clean deploy-site
+.PHONY: build bar prefs qt run run-qt run-rust restart install uninstall link unlink debug check fmt clean deploy-site
 
 # Default: optimized build of both the GTK bar and the Qt prefs app. The
 # symlinks from `make link` mean this alone updates `xerotop`/`xerotop-prefs`.
@@ -35,6 +40,19 @@ prefs:
 
 # Build, then launch in the foreground.
 run: build
+	./$(BIN)
+
+# C++/Qt bar (bar + in-process prefs) under development.
+qt:
+	@test -f $(QT_BUILD)/CMakeCache.txt || \
+		cmake -S . -B $(QT_BUILD) -DCMAKE_BUILD_TYPE=Release
+	cmake --build $(QT_BUILD) --parallel
+
+run-qt: qt
+	./$(QT_BIN)
+
+# Explicit alias for the GTK bar while both implementations exist.
+run-rust: bar
 	./$(BIN)
 
 # Rebuild and hot-swap the running bar (same as the labwc "XeroTop" menu item).
