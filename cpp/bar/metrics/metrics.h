@@ -1,0 +1,150 @@
+// Native metric samplers. Everything reads /proc, /sys or a system API
+// directly (ALSA for volume, statvfs for disk usage) — no polling subprocesses.
+// Ported from src/metrics.rs; behaviour (parsing, smoothing, fallbacks) matches.
+
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace xerotop::metrics {
+
+/// Per-core CPU busy %, from the `cpuN` lines of /proc/stat.
+class CpuCores {
+public:
+    CpuCores();
+
+    /// Busy % per core since the previous call.
+    std::vector<double> sample();
+
+private:
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> m_prev; // idle, total
+
+    static std::vector<std::pair<std::uint64_t, std::uint64_t>> raw();
+};
+
+struct KeyboardLed {
+    std::string label;
+    bool on = false;
+};
+
+/// Caps/num/scroll lock LEDs present on the system.
+std::vector<KeyboardLed> keyboardLeds();
+
+/// System uptime in seconds.
+std::optional<double> uptimeSeconds();
+
+struct LoadAverage {
+    double one = 0.0;
+    double five = 0.0;
+    double fifteen = 0.0;
+};
+
+std::optional<LoadAverage> loadAverage();
+
+struct MemoryDetail {
+    double usedPercent = 0.0;
+    double cachePercent = 0.0;
+};
+
+/// Memory breakdown from /proc/meminfo; "used" is (MemTotal - MemAvailable).
+MemoryDetail memoryDetail();
+
+struct BatteryStatus {
+    double percent = 0.0;
+    std::string status;
+};
+
+std::optional<BatteryStatus> battery();
+
+std::optional<double> brightnessPercent();
+
+struct VolumeStatus {
+    double percent = 0.0;
+    bool muted = false;
+};
+
+std::optional<VolumeStatus> volume();
+void addVolume(double deltaPercent);
+void toggleMute();
+
+/// Adjust backlight by `deltaPercent` through brightnessctl (the /sys node is
+/// root-owned; brightnessctl handles permissions via logind/udev).
+void addBrightness(double deltaPercent);
+
+struct GpuStatus {
+    double busyPercent = 0.0;
+    double usedGb = 0.0;
+    double totalGb = 0.0;
+};
+
+std::optional<GpuStatus> gpu();
+
+struct DiskUsage {
+    double percent = 0.0;
+    double usedGb = 0.0;
+    double totalGb = 0.0;
+};
+
+std::optional<DiskUsage> diskUsage();
+
+/// Network throughput in KB/s for the default-route interface, falling back to
+/// all non-loopback interfaces when no default route is visible.
+class Net {
+public:
+    Net();
+
+    /// (down, up) KB/s since the previous call.
+    std::pair<double, double> sample();
+
+private:
+    std::pair<std::uint64_t, std::uint64_t> m_prev;
+    std::chrono::steady_clock::time_point m_at;
+
+    static std::optional<std::string> defaultInterface();
+    static std::pair<std::uint64_t, std::uint64_t> raw();
+};
+
+/// Disk throughput in KB/s, preferring physical whole-disk devices so
+/// dm-crypt/LVM/loop/zram do not double-count the underlying IO.
+class Disk {
+public:
+    Disk();
+
+    /// (read, write) KB/s since the previous call.
+    std::pair<double, double> sample();
+
+private:
+    std::pair<std::uint64_t, std::uint64_t> m_prev;
+    std::chrono::steady_clock::time_point m_at;
+
+    static std::pair<std::uint64_t, std::uint64_t> raw();
+};
+
+/// Top processes by instantaneous CPU %, from per-PID /proc deltas (no `ps`).
+class Top {
+public:
+    Top();
+
+    /// Up to `count` (command, cpu %) pairs, busiest first. 100% = one core.
+    std::vector<std::pair<std::string, double>> sample(std::size_t count);
+
+private:
+    std::unordered_map<int, std::uint64_t> m_prev; // pid -> utime+stime ticks
+    std::unordered_map<int, double> m_ema;         // pid -> smoothed cpu %
+    std::uint64_t m_prevTotal = 0;
+    double m_ncpu = 1.0;
+};
+
+/// Format a KB/s rate: integer up to 9999, then 9.9M / 999M / 9.9G / 999G.
+std::string formatKbps(double kbPerSecond, bool humanReadable);
+
+/// Disk throughput formatting (bytes scale: B / K / M).
+std::string formatRate(double kbPerSecond);
+
+} // namespace xerotop::metrics

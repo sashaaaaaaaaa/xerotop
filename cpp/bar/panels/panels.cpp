@@ -8,6 +8,7 @@
 #include <QVBoxLayout>
 
 #include "header_panel.h"
+#include "metric_panels.h"
 #include "panel_kinds.h"
 
 namespace xerotop {
@@ -52,6 +53,9 @@ Panel placeholderPanel(const PanelConfig &config) {
 std::optional<Panel> buildPanel(const PanelConfig &config, const PanelContext &context) {
     if (config.kind == "header" || config.kind == "clock")
         return buildHeaderPanel(config, context);
+
+    if (auto panel = buildMetricPanel(config, context))
+        return panel;
 
     if (!panelKind(config.kind) && config.kind != "wx") {
         std::cerr << "xerotop-qt: unknown panel type '" << config.kind << "', skipping\n";

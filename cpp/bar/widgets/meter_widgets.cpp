@@ -1,0 +1,266 @@
+#include "meter_widgets.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPainterPath>
+
+namespace xerotop {
+namespace {
+
+constexpr double rangeHeadroom = 0.18;
+constexpr int smoothFps = 24;
+
+QColor toColor(const Rgba &rgba) {
+    QColor color = QColor::fromRgbF(rgba.r, rgba.g, rgba.b, rgba.a);
+    return color;
+}
+
+/// Clockwise rounded rectangle with a uniform radius.
+QPainterPath roundedRect(const QRectF &rect, double radius) {
+    const double r = std::max(0.0, std::min(radius, std::min(rect.width(), rect.height()) / 2.0));
+    QPainterPath path;
+    path.addRoundedRect(rect, r, r);
+    return path;
+}
+
+} // namespace
+
+Graph::Graph(int height, GraphScale scale, double gamma, std::vector<GraphSeries> series,
+             double intervalSeconds, bool smooth, double minSpan, double windowSeconds,
+             QColor background, QWidget *parent)
+    : QWidget(parent),
+      m_scale(scale),
+      m_gamma(gamma > 0.0 ? gamma : 1.0),
+      m_minSpan(std::max(0.0, minSpan)),
+      m_window(windowSeconds > 0.0 ? windowSeconds : 60.0),
+      m_background(std::move(background)) {
+    const double interval = std::max(0.05, intervalSeconds);
+    m_capacity = std::clamp(static_cast<int>(std::ceil(m_window / interval)) + 2, 8, 2048);
+    m_maxAge = m_window + interval * 2.0;
+
+    for (GraphSeries &spec : series)
+        m_series.push_back(Series{{}, spec.color, spec.fill});
+
+    setFixedHeight(height);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    setAttribute(Qt::WA_OpaquePaintEvent, false);
+
+    m_timer.setInterval(1000 / smoothFps);
+    m_timer.setTimerType(Qt::PreciseTimer);
+    connect(&m_timer, &QTimer::timeout, this, qOverload<>(&QWidget::update));
+    setSmooth(smooth);
+}
+
+void Graph::setSmooth(bool on) {
+    if (on && !m_timer.isActive())
+        m_timer.start();
+    else if (!on && m_timer.isActive()) {
+        m_timer.stop();
+        update();
+    }
+}
+
+void Graph::push(const std::vector<double> &values) {
+    const auto now = std::chrono::steady_clock::now();
+    m_times.push_back(now);
+    for (std::size_t i = 0; i < m_series.size(); ++i) {
+        const double value = i < values.size() ? std::max(0.0, values[i]) : 0.0;
+        m_series[i].values.push_back(value);
+    }
+    const auto maxAge = std::chrono::duration<double>(m_maxAge);
+    while (m_times.size() > static_cast<std::size_t>(m_capacity) ||
+           (m_times.size() > 2 && now - m_times.front() > maxAge)) {
+        m_times.pop_front();
+        for (Series &series : m_series)
+            series.values.pop_front();
+    }
+    update();
+}
+
+void Graph::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.fillRect(rect(), m_background);
+
+    std::size_t n = m_times.size();
+    for (const Series &series : m_series)
+        n = std::min(n, series.values.size());
+    if (n == 0)
+        return;
+
+    const double width = this->width();
+    const double height = this->height();
+
+    double lo = 0.0;
+    double hi = 1.0;
+    switch (m_scale) {
+    case GraphScale::Fixed: {
+        // Reserved for absolute 0..100 percentage graphs.
+        lo = 0.0;
+        hi = 100.0;
+        break;
+    }
+    case GraphScale::DynamicPeak: {
+        double peak = 0.0;
+        for (const Series &series : m_series)
+            for (std::size_t i = 0; i < n; ++i)
+                peak = std::max(peak, series.values[i]);
+        lo = 0.0;
+        hi = std::max(peak * 1.15, 1e-9);
+        break;
+    }
+    case GraphScale::DynamicRange: {
+        double low = std::numeric_limits<double>::infinity();
+        double high = -std::numeric_limits<double>::infinity();
+        for (const Series &series : m_series)
+            for (std::size_t i = 0; i < n; ++i) {
+                low = std::min(low, series.values[i]);
+                high = std::max(high, series.values[i]);
+            }
+        const double span = high - low;
+        if (span > 1e-6)
+            high += span * rangeHeadroom;
+        lo = low;
+        hi = high;
+        break;
+    }
+    }
+
+    if (m_minSpan > 0.0 && hi - lo < m_minSpan) {
+        const double middle = (lo + hi) / 2.0;
+        lo = middle - m_minSpan / 2.0;
+        hi = middle + m_minSpan / 2.0;
+    }
+    const double span = hi - lo;
+    const auto yof = [&](double value) {
+        if (span < 1e-6)
+            return height;
+        const double normalized = std::clamp((value - lo) / span, 0.0, 1.0);
+        return height - std::pow(normalized, m_gamma) * height;
+    };
+
+    const auto now = std::chrono::steady_clock::now();
+    const auto xof = [&](std::size_t index) {
+        const double age =
+            std::chrono::duration<double>(now - m_times[index]).count();
+        return width - (age / m_window) * width;
+    };
+
+    painter.save();
+    painter.setClipRect(QRectF(0.0, 0.0, width, height));
+
+    for (const Series &series : m_series) {
+        const QColor color = toColor(series.color);
+        const double firstX = xof(0);
+        const double firstY = yof(series.values[0]);
+        const double lastY = yof(series.values[n - 1]);
+
+        if (series.fill) {
+            QPainterPath area;
+            area.moveTo(firstX, height);
+            area.lineTo(firstX, firstY);
+            for (std::size_t i = 1; i < n; ++i)
+                area.lineTo(xof(i), yof(series.values[i]));
+            area.lineTo(width, lastY);
+            area.lineTo(width, height);
+            area.closeSubpath();
+            QColor fill = color;
+            fill.setAlphaF(color.alphaF() * 0.35);
+            painter.fillPath(area, fill);
+        }
+
+        QPainterPath line;
+        if (firstX > 0.5) {
+            line.moveTo(firstX, height);
+            line.lineTo(firstX, firstY);
+        } else {
+            line.moveTo(firstX, firstY);
+        }
+        for (std::size_t i = 1; i < n; ++i)
+            line.lineTo(xof(i), yof(series.values[i]));
+        line.lineTo(width, lastY);
+        painter.setPen(QPen(color, 1.0));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(line);
+    }
+    painter.restore();
+}
+
+BarMeter::BarMeter(int height, double max, Rgba color, QWidget *parent)
+    : QWidget(parent), m_max(max > 0.0 ? max : 100.0), m_color(color) {
+    setFixedHeight(height);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+
+void BarMeter::setValue(double value) {
+    m_value = value;
+    update();
+}
+
+void BarMeter::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const QRectF rect(0.0, 0.0, width(), height());
+    painter.fillPath(roundedRect(rect, height() / 2.0), QColor(255, 255, 255, 26));
+
+    const double fraction = std::clamp(m_value / m_max, 0.0, 1.0);
+    const double fillWidth = width() * fraction;
+    if (fillWidth <= 0.5)
+        return;
+
+    const auto lite = [](double c) { return std::min(1.0, c + (1.0 - c) * 0.55); };
+    QLinearGradient gradient(0.0, 0.0, 0.0, height());
+    gradient.setColorAt(0.0, QColor::fromRgbF(lite(m_color.r), lite(m_color.g), lite(m_color.b),
+                                              m_color.a));
+    gradient.setColorAt(0.5, toColor(m_color));
+    gradient.setColorAt(1.0, QColor::fromRgbF(m_color.r * 0.55, m_color.g * 0.55,
+                                              m_color.b * 0.55, m_color.a));
+    painter.fillPath(roundedRect(QRectF(0.0, 0.0, fillWidth, height()), height() / 2.0),
+                     gradient);
+}
+
+CoresMeter::CoresMeter(int height, Rgba color, QWidget *parent) : QWidget(parent), m_color(color) {
+    setFixedHeight(height);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+
+void CoresMeter::setValues(std::vector<double> values) {
+    m_values = std::move(values);
+    update();
+}
+
+void CoresMeter::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const int n = static_cast<int>(m_values.size());
+    if (n == 0)
+        return;
+
+    const double width = this->width();
+    const double height = this->height();
+    const double gap = n > 24 ? 1.0 : 2.0;
+    const double barWidth = std::max(1.0, (width - gap * (n - 1)) / n);
+    const auto lite = [](double c) { return std::min(1.0, c + (1.0 - c) * 0.5); };
+
+    for (int i = 0; i < n; ++i) {
+        const double x = i * (barWidth + gap);
+        painter.fillRect(QRectF(x, 0.0, barWidth, height), QColor(255, 255, 255, 20));
+
+        const double fillHeight = height * std::clamp(m_values[i] / 100.0, 0.0, 1.0);
+        if (fillHeight <= 0.5)
+            continue;
+        QLinearGradient gradient(0.0, height - fillHeight, 0.0, height);
+        gradient.setColorAt(0.0, QColor::fromRgbF(lite(m_color.r), lite(m_color.g),
+                                                  lite(m_color.b), m_color.a));
+        gradient.setColorAt(1.0, QColor::fromRgbF(m_color.r * 0.6, m_color.g * 0.6,
+                                                  m_color.b * 0.6, m_color.a));
+        painter.fillRect(QRectF(x, height - fillHeight, barWidth, fillHeight), gradient);
+    }
+}
+
+} // namespace xerotop

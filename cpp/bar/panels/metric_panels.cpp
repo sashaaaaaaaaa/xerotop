@@ -1,0 +1,932 @@
+#include "metric_panels.h"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <memory>
+#include <optional>
+
+#include <QFontMetrics>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMouseEvent>
+#include <QProcess>
+#include <QString>
+#include <QVBoxLayout>
+#include <QWheelEvent>
+
+#include "metrics/metrics.h"
+#include "metrics/temp_sampler.h"
+#include "panel_util.h"
+#include "sensors.h"
+#include "widgets/meter_widgets.h"
+
+namespace xerotop {
+namespace {
+
+constexpr int graphHeight = 24;
+constexpr int miniHeight = 14;
+constexpr int iconWidth = 24;
+constexpr int meterLengthHorizontal = 56;
+constexpr int graphWidthHorizontal = 80;
+
+int meterHeight(const Config &config) { return std::max(2, config.bar.meterThickness); }
+
+Graph *createGraph(const PanelConfig &config, const PanelContext &context, int height,
+                   GraphScale scale, Rgba color, double minSpan = 0.0) {
+    const int resolvedHeight =
+        config.graphHeight && *config.graphHeight > 0 ? *config.graphHeight : height;
+    const double window =
+        config.graphWindow && *config.graphWindow > 0.0 ? *config.graphWindow : 0.0;
+    const double gamma =
+        scale == GraphScale::Fixed ? 1.0 : context.config.bar.graphGamma;
+    auto *graph = new Graph(resolvedHeight, scale, gamma,
+                            {{color, true}}, std::max(0.1, config.interval), context.smooth,
+                            minSpan, window, graphBackground(context.theme));
+    if (context.horizontal) {
+        const int width =
+            config.graphWidth && *config.graphWidth > 0 ? *config.graphWidth : graphWidthHorizontal;
+        graph->setFixedWidth(width);
+        graph->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    }
+    return graph;
+}
+
+void meterFill(BarMeter *meter, bool horizontal) {
+    if (horizontal) {
+        meter->setFixedWidth(meterLengthHorizontal);
+        meter->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    }
+}
+
+QString percentText(double value) { return QString::number(std::lround(value)) + QLatin1Char('%'); }
+
+/// A row that reacts to mouse wheel / buttons (volume, brightness).
+class MeterRow : public QWidget {
+public:
+    std::function<void(double)> onScroll;
+    std::function<void()> onClick;
+    std::function<void()> onRightClick;
+
+protected:
+    void wheelEvent(QWheelEvent *event) override {
+        if (!onScroll) {
+            QWidget::wheelEvent(event);
+            return;
+        }
+        onScroll(event->angleDelta().y() >= 0 ? 1.0 : -1.0);
+        event->accept();
+    }
+
+    void mousePressEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton && onClick) {
+            onClick();
+            event->accept();
+            return;
+        }
+        if (event->button() == Qt::RightButton && onRightClick) {
+            onRightClick();
+            event->accept();
+            return;
+        }
+        QWidget::mousePressEvent(event);
+    }
+};
+
+std::optional<Panel> buildCpu(const PanelConfig &config, const PanelContext &context) {
+    QWidget *root = panelBox();
+    auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
+    const QString name = config.core < 0 ? QStringLiteral("CPU")
+                                         : QStringLiteral("CPU%1").arg(config.core);
+    auto [row, value] = headerRow(name, config.showLabel);
+    layout->addWidget(row);
+
+    Graph *graph = config.graph
+                       ? createGraph(config, context, graphHeight, GraphScale::DynamicRange,
+                                     context.theme.palette().green)
+                       : nullptr;
+    if (graph)
+        layout->addWidget(graph);
+
+    auto cores = std::make_shared<metrics::CpuCores>();
+    const int target = config.core;
+    Panel panel;
+    panel.widget = root;
+    panel.interval = std::max(0.1, config.interval);
+    panel.update = [cores, value, graph, target] {
+        const std::vector<double> samples = cores->sample();
+        double busy = 0.0;
+        if (target < 0) {
+            const double count = static_cast<double>(std::max<std::size_t>(1, samples.size()));
+            for (double sample : samples)
+                busy += sample;
+            busy /= count;
+        } else if (static_cast<std::size_t>(target) < samples.size()) {
+            busy = samples[static_cast<std::size_t>(target)];
+        }
+        value->setText(percentText(busy));
+        if (graph)
+            graph->push({busy});
+    };
+    return panel;
+}
+
+std::optional<Panel> buildMemory(const PanelConfig &config, const PanelContext &context) {
+    QWidget *root = panelBox();
+    auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
+    auto [row, value] = headerRow(QStringLiteral("MEM"), config.showLabel);
+    layout->addWidget(row);
+
+    Graph *graph = config.graph
+                       ? createGraph(config, context, graphHeight, GraphScale::DynamicRange,
+                                     context.theme.palette().violet)
+                       : nullptr;
+    if (graph)
+        layout->addWidget(graph);
+
+    Panel panel;
+    panel.widget = root;
+    panel.interval = std::max(0.1, config.interval);
+    panel.update = [value, graph] {
+        const double used = metrics::memoryDetail().usedPercent;
+        value->setText(percentText(used));
+        if (graph)
+            graph->push({used});
+    };
+    return panel;
+}
+
+std::optional<Panel> buildGpu(const PanelConfig &config, const PanelContext &context) {
+    QWidget *root = panelBox();
+    auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
+    auto [row, value] = headerRow(QStringLiteral("GPU"), config.showLabel);
+    layout->addWidget(row);
+
+    Graph *graph = config.graph
+                       ? createGraph(config, context, graphHeight, GraphScale::DynamicRange,
+                                     context.theme.palette().red)
+                       : nullptr;
+    if (graph)
+        layout->addWidget(graph);
+
+    QLabel *vram = subLabel();
+    layout->addWidget(vram);
+
+    Panel panel;
+    panel.widget = root;
+    panel.interval = std::max(0.1, config.interval);
+    panel.update = [value, vram, graph] {
+        if (const auto status = metrics::gpu()) {
+            value->setText(percentText(status->busyPercent));
+            vram->setText(QStringLiteral("%1G/%2G")
+                              .arg(status->usedGb, 0, 'f', 1)
+                              .arg(status->totalGb, 0, 'f', 1));
+            if (graph)
+                graph->push({status->busyPercent});
+        } else {
+            value->setText(QStringLiteral("--"));
+        }
+    };
+    return panel;
+}
+
+std::optional<Panel> buildDisk(const PanelConfig &config, const PanelContext &context) {
+    QWidget *root = panelBox();
+    auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
+    auto [row, value] = headerRow(QStringLiteral("DISK"), config.showLabel);
+    layout->addWidget(row);
+    if (!config.showCapacity)
+        value->setText(QString());
+
+    BarMeter *capacityBar = nullptr;
+    QLabel *capacityLabel = nullptr;
+    if (config.showCapacity) {
+        auto *usageRow = new QWidget;
+        auto *usageLayout = new QHBoxLayout(usageRow);
+        usageLayout->setContentsMargins(0, 0, 0, 0);
+        usageLayout->setSpacing(6);
+        capacityBar = new BarMeter(meterHeight(context.config), 100.0,
+                                   context.theme.palette().cyan);
+        meterFill(capacityBar, context.horizontal);
+        capacityLabel = subLabel();
+        capacityLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        usageLayout->addWidget(capacityBar, 1);
+        usageLayout->addWidget(capacityLabel, 0);
+        layout->addWidget(usageRow);
+    }
+
+    const Rgba cyan = context.theme.palette().cyan;
+    const Rgba amber = context.theme.palette().amber;
+    Graph *read = config.graph ? createGraph(config, context, miniHeight, GraphScale::DynamicRange,
+                                             cyan)
+                               : nullptr;
+    if (read)
+        layout->addWidget(read);
+    Graph *write = config.graph ? createGraph(config, context, miniHeight, GraphScale::DynamicRange,
+                                              amber)
+                                : nullptr;
+    if (write)
+        layout->addWidget(write);
+
+    QLabel *totalRow = nullptr;
+    if (config.showDiskTotal) {
+        totalRow = subLabel();
+        layout->addWidget(totalRow);
+    }
+
+    auto disk = std::make_shared<metrics::Disk>();
+    Panel panel;
+    panel.widget = root;
+    panel.interval = std::max(0.1, config.interval);
+    panel.update = [value, capacityBar, capacityLabel, totalRow, read, write, disk] {
+        if (capacityBar) {
+            if (const auto usage = metrics::diskUsage()) {
+                value->setText(percentText(usage->percent));
+                capacityLabel->setText(QStringLiteral("%1G/%2G")
+                                           .arg(usage->usedGb, 0, 'f', 0)
+                                           .arg(usage->totalGb, 0, 'f', 0));
+                capacityBar->setValue(usage->percent);
+            }
+        }
+        const auto [r, w] = disk->sample();
+        if (totalRow) {
+            totalRow->setText(QStringLiteral("R:%1 W:%2")
+                                  .arg(QString::fromStdString(metrics::formatRate(r)),
+                                       QString::fromStdString(metrics::formatRate(w))));
+        }
+        if (read)
+            read->push({r});
+        if (write)
+            write->push({w});
+    };
+    return panel;
+}
+
+std::optional<Panel> buildNet(const PanelConfig &config, const PanelContext &context) {
+    QWidget *root = panelBox();
+    auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
+    auto [row, value] = headerRow(QStringLiteral("NET"), config.showLabel);
+    layout->addWidget(row);
+
+    const Rgba cyan = context.theme.palette().cyan;
+    const Rgba amber = context.theme.palette().amber;
+    Graph *down = config.graph ? createGraph(config, context, miniHeight, GraphScale::DynamicRange,
+                                             cyan)
+                               : nullptr;
+    if (down)
+        layout->addWidget(down);
+    Graph *up = config.graph ? createGraph(config, context, miniHeight, GraphScale::DynamicRange,
+                                           amber)
+                             : nullptr;
+    if (up)
+        layout->addWidget(up);
+
+    auto net = std::make_shared<metrics::Net>();
+    const bool human = config.humanReadable.value_or(true);
+    Panel panel;
+    panel.widget = root;
+    panel.interval = std::max(0.1, config.interval);
+    panel.update = [value, down, up, net, human] {
+        const auto [rx, tx] = net->sample();
+        value->setText(QStringLiteral("\u2193%1 \u2191%2")
+                           .arg(QString::fromStdString(metrics::formatKbps(rx, human)),
+                                QString::fromStdString(metrics::formatKbps(tx, human))));
+        if (down)
+            down->push({rx});
+        if (up)
+            up->push({tx});
+    };
+    return panel;
+}
+
+std::optional<Panel> buildUptime(const PanelConfig &config, const PanelContext &) {
+    QWidget *root = panelBox();
+    auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
+
+    auto *row = new QWidget;
+    auto *rowLayout = new QHBoxLayout(row);
+    rowLayout->setContentsMargins(0, 0, 0, 0);
+    rowLayout->setSpacing(4);
+
+    auto *icon = panelLabel(QStringLiteral("\uF250"), "meter-icon");
+    icon->setFixedWidth(iconWidth);
+    icon->setAlignment(Qt::AlignCenter);
+    auto *value = panelLabel(QStringLiteral("--"), "value");
+    value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    value->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    rowLayout->addWidget(icon);
+    rowLayout->addWidget(value, 1);
+    layout->addWidget(row);
+
+    QLabel *load = nullptr;
+    if (config.showLoad) {
+        load = subLabel();
+        load->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        layout->addWidget(load);
+    }
+
+    Panel panel;
+    panel.widget = root;
+    panel.interval = std::max(0.1, config.interval);
+    panel.update = [value, load] {
+        if (const auto seconds = metrics::uptimeSeconds()) {
+            const auto total = static_cast<unsigned long long>(*seconds);
+            const unsigned long long days = total / 86400;
+            const unsigned long long hours = (total % 86400) / 3600;
+            const unsigned long long minutes = (total % 3600) / 60;
+            if (days > 0)
+                value->setText(QStringLiteral("%1d %2h").arg(days).arg(hours));
+            else if (hours > 0)
+                value->setText(QStringLiteral("%1h %2m").arg(hours).arg(minutes));
+            else
+                value->setText(QStringLiteral("%1m").arg(minutes));
+        } else {
+            value->setText(QStringLiteral("--"));
+        }
+        if (load) {
+            if (const auto average = metrics::loadAverage())
+                load->setText(QStringLiteral("%1 %2 %3")
+                                  .arg(average->one, 0, 'f', 2)
+                                  .arg(average->five, 0, 'f', 2)
+                                  .arg(average->fifteen, 0, 'f', 2));
+            else
+                load->setText(QString());
+        }
+    };
+    return panel;
+}
+
+std::optional<Panel> buildKeyboard(const PanelConfig &config, const PanelContext &context) {
+    QWidget *root = panelBox();
+    auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
+
+    auto *row = new QWidget;
+    auto *rowLayout = new QHBoxLayout(row);
+    rowLayout->setContentsMargins(0, 0, 0, 0);
+    rowLayout->setSpacing(4);
+
+    auto *icon = panelLabel(QStringLiteral("\\uF11C"), "meter-icon");
+    icon->setFixedWidth(iconWidth);
+    icon->setAlignment(Qt::AlignCenter);
+    rowLayout->addWidget(icon);
+    rowLayout->addStretch(1);
+
+    const QString ledOn = QString::fromStdString(normalizeHex(context.theme.ledOn));
+    const QString ledBorder = QString::fromStdString(lightenHex(context.theme.ledOn, 0.25));
+    const QString muted = QString::fromStdString(normalizeHex(context.theme.muted));
+    const int small = std::clamp(context.theme.fontSmall, 4, 96);
+    const QString onStyle = QStringLiteral("font-size:%1px;font-weight:bold;padding:0 3px;"
+                                           "border-radius:2px;border:1px solid %2;"
+                                           "background-color:%3;color:#06140a;")
+                                .arg(small)
+                                .arg(ledBorder, ledOn);
+    const QString offStyle = QStringLiteral("font-size:%1px;font-weight:bold;padding:0 3px;"
+                                            "border-radius:2px;border:1px solid rgba(255,255,255,0.15);"
+                                            "background-color:rgba(255,255,255,0.04);color:%2;")
+                                 .arg(small)
+                                 .arg(muted);
+
+    std::vector<QLabel *> leds;
+    for (const metrics::KeyboardLed &led : metrics::keyboardLeds()) {
+        auto *label = new QLabel(QString::fromStdString(led.label));
+        label->setAlignment(Qt::AlignCenter);
+        label->setTextFormat(Qt::PlainText);
+        label->setStyleSheet(led.on ? onStyle : offStyle);
+        rowLayout->addWidget(label);
+        leds.push_back(label);
+    }
+    layout->addWidget(row);
+
+    Panel panel;
+    panel.widget = root;
+    panel.interval = std::max(0.1, config.interval);
+    panel.update = [leds, onStyle, offStyle] {
+        const std::vector<metrics::KeyboardLed> current = metrics::keyboardLeds();
+        for (std::size_t i = 0; i < leds.size() && i < current.size(); ++i)
+            leds[i]->setStyleSheet(current[i].on ? onStyle : offStyle);
+    };
+    return panel;
+}
+
+std::optional<Panel> buildCores(const PanelConfig &config, const PanelContext &context) {
+    QWidget *root = panelBox();
+    auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
+    auto [row, value] = headerRow(QStringLiteral("CPU"), config.showLabel);
+    layout->addWidget(row);
+
+    auto *cores = new CoresMeter(graphHeight, context.theme.palette().green);
+    cores->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    layout->addWidget(cores);
+
+    auto sampler = std::make_shared<metrics::CpuCores>();
+    Panel panel;
+    panel.widget = root;
+    panel.interval = std::max(0.1, config.interval);
+    panel.update = [sampler, value, cores] {
+        std::vector<double> samples = sampler->sample();
+        double average = 0.0;
+        if (!samples.empty()) {
+            for (double sample : samples)
+                average += sample;
+            average /= static_cast<double>(samples.size());
+        }
+        value->setText(percentText(average));
+        cores->setValues(std::move(samples));
+    };
+    return panel;
+}
+
+std::optional<Panel> buildTop(const PanelConfig &config, const PanelContext &context) {
+    const std::size_t count =
+        std::clamp<std::size_t>(config.count.value_or(5), 1, 20);
+    const int columns = std::max(1, config.columns.value_or(1));
+
+    auto *root = context.horizontal ? new QWidget : panelBox();
+    QBoxLayout *rootLayout = nullptr;
+    if (context.horizontal) {
+        auto *layout = new QHBoxLayout(root);
+        layout->setContentsMargins(4, 0, 4, 0);
+        layout->setSpacing(6);
+        rootLayout = layout;
+        if (config.showLabel) {
+            auto *title = panelLabel(QStringLiteral("TOP"), "label");
+            title->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+            layout->addWidget(title);
+        }
+    } else {
+        auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
+        rootLayout = layout;
+        if (config.showLabel) {
+            auto *title = panelLabel(QStringLiteral("TOP"), "label");
+            layout->addWidget(title);
+        }
+    }
+
+    auto *container = new QWidget;
+    auto *containerLayout = new QBoxLayout(context.horizontal ? QBoxLayout::LeftToRight
+                                                              : QBoxLayout::TopToBottom,
+                                           container);
+    containerLayout->setContentsMargins(0, 0, 0, 0);
+    containerLayout->setSpacing(context.horizontal ? 10 : 0);
+    rootLayout->addWidget(container);
+
+    std::vector<std::pair<QLabel *, QLabel *>> rows;
+    const std::size_t perColumn =
+        context.horizontal ? static_cast<std::size_t>(columns) : count;
+    QVBoxLayout *column = nullptr;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (i % perColumn == 0) {
+            auto *columnWidget = new QWidget;
+            column = new QVBoxLayout(columnWidget);
+            column->setContentsMargins(0, 0, 0, 0);
+            column->setSpacing(2);
+            containerLayout->addWidget(columnWidget);
+        }
+        auto *row = new QWidget;
+        auto *rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        rowLayout->setSpacing(4);
+        auto *name = panelLabel(QString(), "sub");
+        name->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        if (context.horizontal) {
+            name->setMaximumWidth(name->fontMetrics().horizontalAdvance(QStringLiteral("MMMMMMMMMMMM")));
+        } else {
+            name->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+            name->setMinimumWidth(0);
+        }
+        auto *value = panelLabel(QString(), "value");
+        value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        rowLayout->addWidget(name, context.horizontal ? 0 : 1);
+        rowLayout->addWidget(value, 0);
+        if (column)
+            column->addWidget(row);
+        rows.emplace_back(name, value);
+    }
+
+    auto sampler = std::make_shared<metrics::Top>();
+    Panel panel;
+    panel.widget = root;
+    panel.interval = std::max(0.1, config.interval);
+    panel.update = [sampler, rows, count] {
+        const auto list = sampler->sample(count);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (i < list.size()) {
+                rows[i].first->setText(QString::fromStdString(list[i].first));
+                rows[i].second->setText(QString::number(list[i].second, 'f', 1));
+            } else {
+                rows[i].first->setText(QString());
+                rows[i].second->setText(QString());
+            }
+        }
+    };
+    return panel;
+}
+
+struct MeterRowParts {
+    MeterRow *row = nullptr;
+    QLabel *icon = nullptr;
+    BarMeter *bar = nullptr;
+    QLabel *value = nullptr;
+};
+
+MeterRowParts makeMeterRow(const PanelContext &context, const Rgba &color) {
+    MeterRowParts parts;
+    parts.row = new MeterRow;
+    parts.row->setProperty("role", "panel");
+    parts.row->setProperty("interactive", true);
+    auto *layout = new QHBoxLayout(parts.row);
+    layout->setContentsMargins(4, 1, 4, 1);
+    layout->setSpacing(4);
+
+    parts.icon = panelLabel(QString(), "meter-icon");
+    parts.icon->setFixedWidth(iconWidth);
+    parts.icon->setAlignment(Qt::AlignCenter);
+    parts.icon->setTextFormat(Qt::RichText);
+    parts.bar = new BarMeter(meterHeight(context.config), 100.0, color);
+    meterFill(parts.bar, context.horizontal);
+    parts.value = panelLabel(QStringLiteral("--"), "value");
+    parts.value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    parts.value->setMinimumWidth(
+        parts.value->fontMetrics().horizontalAdvance(QStringLiteral("100%")) + 4);
+
+    layout->addWidget(parts.icon);
+    layout->addWidget(parts.bar, 1);
+    layout->addWidget(parts.value, 0);
+    return parts;
+}
+
+std::optional<Panel> buildBattery(const PanelConfig &config, const PanelContext &context) {
+    MeterRowParts parts = makeMeterRow(context, context.theme.palette().red);
+    Panel panel;
+    panel.widget = parts.row;
+    panel.interval = std::max(0.1, config.interval);
+    panel.update = [icon = parts.icon, bar = parts.bar, value = parts.value] {
+        if (const auto status = metrics::battery()) {
+            const double percent = status->percent;
+            QString glyph = QStringLiteral("\uF244");
+            if (status->status == "Charging")
+                glyph = QStringLiteral("\uF0E7");
+            else if (percent >= 90.0)
+                glyph = QStringLiteral("\uF240");
+            else if (percent >= 70.0)
+                glyph = QStringLiteral("\uF241");
+            else if (percent >= 40.0)
+                glyph = QStringLiteral("\uF242");
+            else if (percent >= 15.0)
+                glyph = QStringLiteral("\uF243");
+            icon->setText(glyph);
+            value->setText(percentText(percent));
+            bar->setValue(percent);
+        } else {
+            icon->setText(QStringLiteral("\uF1E6"));
+            value->setText(QStringLiteral("AC"));
+            bar->setValue(100.0);
+        }
+    };
+    return panel;
+}
+
+std::optional<Panel> buildVolume(const PanelConfig &config, const PanelContext &context) {
+    MeterRowParts parts = makeMeterRow(context, context.theme.palette().green);
+    const double step = std::max(0.5, config.scrollStep.value_or(2.0));
+    const QString mixer = QString::fromStdString(context.config.actions.mixer);
+
+    const auto refresh = [icon = parts.icon, bar = parts.bar, value = parts.value] {
+        if (const auto status = metrics::volume()) {
+            QString glyph = QStringLiteral("\uF028");
+            if (status->muted || status->percent <= 0.0)
+                glyph = QStringLiteral("\uF026");
+            else if (status->percent < 50.0)
+                glyph = QStringLiteral("\uF027");
+            if (status->muted)
+                icon->setText(QStringLiteral("<span style=\"color:#ff6666;\">%1</span>").arg(glyph));
+            else
+                icon->setText(glyph);
+            value->setText(percentText(status->percent));
+            bar->setValue(status->percent);
+        } else {
+            icon->setText(QStringLiteral("\uF028"));
+            value->setText(QStringLiteral("--"));
+            bar->setValue(0.0);
+        }
+    };
+
+    parts.row->onScroll = [step, refresh](double direction) {
+        metrics::addVolume(direction * step);
+        refresh();
+    };
+    parts.row->onClick = [refresh] {
+        metrics::toggleMute();
+        refresh();
+    };
+    parts.row->onRightClick = [mixer] {
+        if (!mixer.isEmpty())
+            QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), mixer});
+    };
+
+    Panel panel;
+    panel.widget = parts.row;
+    panel.interval = std::max(0.1, config.interval);
+    panel.update = refresh;
+    return panel;
+}
+
+std::optional<Panel> buildBrightness(const PanelConfig &config, const PanelContext &context) {
+    MeterRowParts parts = makeMeterRow(context, context.theme.palette().amber);
+    const double step = std::max(0.5, config.scrollStep.value_or(5.0));
+
+    const auto refresh = [icon = parts.icon, bar = parts.bar, value = parts.value] {
+        icon->setText(QStringLiteral("\uF185"));
+        if (const auto percent = metrics::brightnessPercent()) {
+            value->setText(percentText(*percent));
+            bar->setValue(*percent);
+        } else {
+            value->setText(QStringLiteral("--"));
+            bar->setValue(0.0);
+        }
+    };
+
+    parts.row->onScroll = [step, refresh](double direction) {
+        metrics::addBrightness(direction * step);
+        refresh();
+    };
+
+    Panel panel;
+    panel.widget = parts.row;
+    panel.interval = std::max(0.1, config.interval);
+    panel.update = refresh;
+    return panel;
+}
+
+// ---- sensors --------------------------------------------------------------
+
+constexpr double fanMaxRpm = 3000.0;
+
+enum class SensorRowKind { Temp, Fan, Voltage, Avg };
+
+struct SensorRow {
+    BarMeter *bar = nullptr;
+    Graph *graph = nullptr;
+    QLabel *value = nullptr;
+    int index = -1; // snapshot slot; -1 for the computed average row
+    SensorRowKind kind = SensorRowKind::Temp;
+};
+
+/// Parse a `#rrggbb` fill, falling back to the palette's red (alpha 0.9).
+Rgba hexRgba(const std::string &hex, const Rgba &fallback) {
+    const auto trimmed = QString::fromStdString(hex).trimmed();
+    if (trimmed.size() == 7 && trimmed.startsWith(QLatin1Char('#'))) {
+        const auto [r, g, b] = parseHex(trimmed.toStdString());
+        return {r / 255.0, g / 255.0, b / 255.0, 0.9};
+    }
+    return fallback;
+}
+
+std::optional<Panel> buildSensors(const PanelConfig &config, const PanelContext &context) {
+    QWidget *root = panelBox();
+    auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
+
+    auto *head = panelLabel(QStringLiteral("SENSORS"), "label");
+    head->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    if (!config.showLabel)
+        head->hide();
+    layout->addWidget(head);
+
+    const Palette palette = context.theme.palette();
+    const std::vector<TempSensor> &configured = context.config.temp.sensors;
+
+    struct Spec {
+        std::string label;
+        SensorRowKind kind;
+        Rgba color;
+        std::optional<TempKey> key;
+        double fanMax = 0.0;
+    };
+    std::vector<Spec> specs;
+    if (configured.empty()) {
+        specs.push_back({"cpu", SensorRowKind::Temp, palette.red,
+                         TempKey{TempKey::Kind::Cpu, {}, {}}, 0.0});
+        specs.push_back({"gpu", SensorRowKind::Temp, palette.violet,
+                         TempKey{TempKey::Kind::Gpu, {}, {}}, 0.0});
+        specs.push_back({"ssd", SensorRowKind::Temp, palette.cyan,
+                         TempKey{TempKey::Kind::Ssd, {}, {}}, 0.0});
+        specs.push_back({"fan", SensorRowKind::Fan, palette.amber,
+                         TempKey{TempKey::Kind::Fan, {}, {}}, 0.0});
+    } else {
+        const Rgba defaults[] = {palette.red, palette.violet, palette.cyan, palette.green,
+                                 palette.amber};
+        for (std::size_t i = 0; i < configured.size(); ++i) {
+            const TempSensor &sensor = configured[i];
+            SensorRowKind kind = SensorRowKind::Temp;
+            if (sensor.chip == AVG_CHIP)
+                kind = SensorRowKind::Avg;
+            else if (sensor.input.rfind("fan", 0) == 0)
+                kind = SensorRowKind::Fan;
+            else if (sensor.input.rfind("in", 0) == 0)
+                kind = SensorRowKind::Voltage;
+
+            std::string label = sensor.label;
+            if (label.empty())
+                label = kind == SensorRowKind::Avg ? "avg" : sensor.chip;
+            const Rgba color =
+                sensor.color.empty() ? defaults[i % std::size(defaults)]
+                                     : hexRgba(sensor.color, palette.red);
+            std::optional<TempKey> key;
+            if (kind != SensorRowKind::Avg)
+                key = TempKey{TempKey::Kind::Chip, sensor.chip, sensor.input};
+            specs.push_back({std::move(label), kind, color, std::move(key), sensor.fanMax});
+        }
+    }
+
+    // Assign snapshot indices in display order, skipping the average row.
+    std::vector<TempKey> keys;
+    std::vector<SensorRow> rows;
+    std::vector<std::tuple<std::string, SensorRowKind, Rgba, int, double>> resolved;
+    for (Spec &spec : specs) {
+        int index = -1;
+        if (spec.key) {
+            keys.push_back(*spec.key);
+            index = static_cast<int>(keys.size() - 1);
+        }
+        resolved.emplace_back(std::move(spec.label), spec.kind, spec.color, index, spec.fanMax);
+    }
+
+    // Align bars per group by sizing the label column to the longest label.
+    const auto labelChars = [&resolved](bool fans) {
+        std::size_t longest = 3;
+        for (const auto &[label, kind, color, index, fanMax] : resolved) {
+            const bool isFan = kind == SensorRowKind::Fan;
+            if (isFan == fans)
+                longest = std::max(longest, label.size());
+        }
+        return longest;
+    };
+    const std::size_t tempChars = labelChars(false);
+    const std::size_t fanChars = labelChars(true);
+
+    const int charWidth = QFontMetrics(panelLabel(QString(), "sub")->font()).horizontalAdvance('x');
+    const int graphWidth = 30;
+
+    for (const auto &[label, kind, color, index, fanMax] : resolved) {
+        auto *row = new QWidget;
+        auto *rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        rowLayout->setSpacing(4);
+
+        auto *name = panelLabel(QString::fromStdString(label), "sub");
+        name->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        const int chars = static_cast<int>(kind == SensorRowKind::Fan ? fanChars : tempChars);
+        name->setFixedWidth(charWidth * chars);
+
+        auto *value = panelLabel(QStringLiteral("--"), "value");
+        value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        const int valueChars = kind == SensorRowKind::Fan ? 5
+                               : kind == SensorRowKind::Voltage ? 6
+                                                                : 3;
+        value->setMinimumWidth(
+            value->fontMetrics().horizontalAdvance(QStringLiteral("0")) * valueChars + 2);
+
+        SensorRow entry;
+        entry.value = value;
+        entry.index = index;
+        entry.kind = kind;
+
+        rowLayout->addWidget(name);
+
+        if (kind == SensorRowKind::Fan) {
+            const double max = fanMax > 0.0 ? fanMax : fanMaxRpm;
+            entry.bar = new BarMeter(meterHeight(context.config), max, color);
+            meterFill(entry.bar, context.horizontal);
+            rowLayout->addWidget(entry.bar, 1);
+        } else if (kind == SensorRowKind::Voltage) {
+            value->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        } else {
+            entry.bar = new BarMeter(meterHeight(context.config), 100.0, color);
+            meterFill(entry.bar, context.horizontal);
+            rowLayout->addWidget(entry.bar, 1);
+        }
+
+        if (kind != SensorRowKind::Fan && config.graph) {
+            const int height =
+                config.graphHeight && *config.graphHeight > 0 ? *config.graphHeight : miniHeight;
+            const double window =
+                config.graphWindow && *config.graphWindow > 0.0 ? *config.graphWindow : 0.0;
+            const double minSpan = kind == SensorRowKind::Voltage ? 0.1 : 6.0;
+            entry.graph = new Graph(height, GraphScale::DynamicRange,
+                                    context.config.bar.graphGamma, {{color, true}},
+                                    std::max(0.1, config.interval), context.smooth, minSpan,
+                                    window, graphBackground(context.theme));
+            entry.graph->setFixedWidth(graphWidth);
+            entry.graph->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            rowLayout->addWidget(entry.graph, 0);
+        }
+
+        rowLayout->addWidget(value, kind == SensorRowKind::Voltage ? 1 : 0);
+
+        layout->addWidget(row);
+        rows.push_back(entry);
+    }
+
+    auto *sampler = new TempSampler(TempRequest{keys, std::max(0.1, config.interval)}, root);
+
+    const auto render = [rows](const QVector<double> &snapshot) {
+        std::vector<double> temps;
+        for (const SensorRow &row : rows) {
+            if (row.kind == SensorRowKind::Avg)
+                continue;
+            const bool present =
+                row.index >= 0 && row.index < snapshot.size() &&
+                !std::isnan(snapshot[row.index]);
+            if (!present) {
+                row.value->setText(QStringLiteral("--"));
+                continue;
+            }
+            const double value = snapshot[row.index];
+            switch (row.kind) {
+            case SensorRowKind::Temp:
+                row.value->setText(QStringLiteral("%1\u00B0").arg(std::lround(value)));
+                temps.push_back(value);
+                break;
+            case SensorRowKind::Voltage:
+                row.value->setText(QStringLiteral("%1V").arg(value, 0, 'f', 2));
+                break;
+            default:
+                row.value->setText(QString::number(std::lround(value)));
+                break;
+            }
+            if (row.bar)
+                row.bar->setValue(value);
+            if (row.graph)
+                row.graph->push({value});
+        }
+        if (temps.empty()) {
+            for (const SensorRow &row : rows) {
+                if (row.kind == SensorRowKind::Avg)
+                    row.value->setText(QStringLiteral("--"));
+            }
+            return;
+        }
+        double sum = 0.0;
+        for (double value : temps)
+            sum += value;
+        const double average = sum / static_cast<double>(temps.size());
+        for (const SensorRow &row : rows) {
+            if (row.kind != SensorRowKind::Avg)
+                continue;
+            row.value->setText(QStringLiteral("%1\u00B0").arg(std::lround(average)));
+            if (row.bar)
+                row.bar->setValue(average);
+            if (row.graph)
+                row.graph->push({average});
+        }
+    };
+    QObject::connect(sampler, &TempSampler::snapshotReady, root,
+                     [render](QVector<double> snapshot) { render(snapshot); });
+
+    Panel panel;
+    panel.widget = root;
+    panel.interval = 3600.0; // the sampler thread drives updates
+    panel.update = [] {};
+    panel.setSmooth = [rows](bool smooth) {
+        for (const SensorRow &row : rows) {
+            if (row.graph)
+                row.graph->setSmooth(smooth);
+        }
+    };
+    return panel;
+}
+
+} // namespace
+
+std::optional<Panel> buildMetricPanel(const PanelConfig &config, const PanelContext &context) {
+    const std::string &kind = config.kind;
+    if (kind == "cpu")
+        return buildCpu(config, context);
+    if (kind == "memory")
+        return buildMemory(config, context);
+    if (kind == "sensors")
+        return buildSensors(config, context);
+    if (kind == "gpu")
+        return buildGpu(config, context);
+    if (kind == "disk")
+        return buildDisk(config, context);
+    if (kind == "net")
+        return buildNet(config, context);
+    if (kind == "uptime")
+        return buildUptime(config, context);
+    if (kind == "keyboard")
+        return buildKeyboard(config, context);
+    if (kind == "cores")
+        return buildCores(config, context);
+    if (kind == "top")
+        return buildTop(config, context);
+    if (kind == "battery")
+        return buildBattery(config, context);
+    if (kind == "volume")
+        return buildVolume(config, context);
+    if (kind == "brightness")
+        return buildBrightness(config, context);
+    return std::nullopt;
+}
+
+} // namespace xerotop

@@ -1,0 +1,106 @@
+// Reusable meters: a filled history graph, a single level bar, and a row of
+// per-core vertical bars. Ported from src/widgets.rs with QPainter.
+
+#pragma once
+
+#include <chrono>
+#include <deque>
+#include <vector>
+
+#include <QColor>
+#include <QTimer>
+#include <QWidget>
+
+#include "palette.h"
+
+namespace xerotop {
+
+enum class GraphScale {
+    /// Fixed 0..max scale for meters that preserve an absolute ceiling.
+    Fixed,
+    /// Fixed 0 baseline with a recent-window peak.
+    DynamicPeak,
+    /// Recent min..max range with a little top headroom.
+    DynamicRange,
+};
+
+struct GraphSeries {
+    Rgba color;
+    bool fill = true;
+};
+
+/// Multi-series filled history chart with non-linear gamma and optional smooth
+/// horizontal scrolling. The background is painted here (no stylesheet).
+class Graph : public QWidget {
+    Q_OBJECT
+
+public:
+    Graph(int height, GraphScale scale, double gamma, std::vector<GraphSeries> series,
+          double intervalSeconds, bool smooth, double minSpan, double windowSeconds,
+          QColor background, QWidget *parent = nullptr);
+
+    /// Push one new value per series.
+    void push(const std::vector<double> &values);
+
+    /// Turn the per-frame scroll animation on/off without dropping history.
+    void setSmooth(bool on);
+    bool smooth() const { return m_timer.isActive(); }
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    struct Series {
+        std::deque<double> values;
+        Rgba color;
+        bool fill = true;
+    };
+
+    std::vector<Series> m_series;
+    std::deque<std::chrono::steady_clock::time_point> m_times;
+    GraphScale m_scale;
+    double m_gamma = 1.0;
+    double m_minSpan = 0.0;
+    double m_window = 60.0;
+    double m_maxAge = 60.0;
+    int m_capacity = 8;
+    QColor m_background;
+    QTimer m_timer;
+};
+
+/// A single-level fill: rounded track plus a glossy gradient fill.
+class BarMeter : public QWidget {
+    Q_OBJECT
+
+public:
+    BarMeter(int height, double max, Rgba color, QWidget *parent = nullptr);
+
+    void setValue(double value);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    double m_max = 100.0;
+    double m_value = 0.0;
+    Rgba m_color;
+};
+
+/// A row of small vertical bars — one per CPU core (conky-style), 0..100 each.
+class CoresMeter : public QWidget {
+    Q_OBJECT
+
+public:
+    CoresMeter(int height, Rgba color, QWidget *parent = nullptr);
+
+    void setValues(std::vector<double> values);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    std::vector<double> m_values;
+    Rgba m_color;
+};
+
+} // namespace xerotop
