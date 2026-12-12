@@ -42,11 +42,6 @@ std::pair<QWidget *, QLabel *> headerRow(const QString &title, bool showLabel) {
     auto *value = panelLabel(QStringLiteral("--"), "value");
     value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     value->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
-    // Tabular digits keep a changing value from resizing the panel.
-    QFont font = value->font();
-    font.setStyleHint(QFont::Monospace);
-    value->setFont(font);
-
     layout->addWidget(name, 1);
     layout->addWidget(value, 0);
     if (!showLabel)

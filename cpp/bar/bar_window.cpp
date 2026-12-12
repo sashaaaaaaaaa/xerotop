@@ -113,6 +113,33 @@ void BarWindow::clearPanels() {
     }
 }
 
+/// GTK allocates each panel its natural size and lets the bar overflow when the
+/// content is taller than the surface. Qt's QBoxLayout instead squeezes the
+/// widgets below their size hints when space runs out, which clips glyphs
+/// *inside* a panel (e.g. the TOP rows). Tighten the gap between panels first,
+/// down to zero, so their contents keep their natural height. This still fits
+/// the whole panel set when it is only slightly taller than the bar.
+void BarWindow::updatePanelSpacing() {
+    constexpr int preferredSpacing = 2;
+    const QMargins margins = m_layout->contentsMargins();
+    const bool horizontal = m_layout->direction() == QBoxLayout::LeftToRight;
+    const int available = horizontal ? width() - margins.left() - margins.right()
+                                     : height() - margins.top() - margins.bottom();
+
+    int needed = 0;
+    for (Panel &panel : m_panels) {
+        panel.widget->ensurePolished();
+        const QSize hint = panel.widget->sizeHint();
+        needed += horizontal ? hint.width() : hint.height();
+    }
+
+    int spacing = preferredSpacing;
+    const int gaps = std::max(0, static_cast<int>(m_panels.size()) - 1);
+    while (spacing > 0 && needed + spacing * gaps > available)
+        --spacing;
+    m_layout->setSpacing(spacing);
+}
+
 void BarWindow::apply() {
     m_scheduler.stop();
     clearPanels();
@@ -126,6 +153,9 @@ void BarWindow::restyle() {
     const Theme &theme = m_controller->theme();
     setFont(barFont(theme, config));
     setStyleSheet(buildStylesheet(theme, config));
+    // A font-size edit changes the panels' natural height even though their
+    // widgets are not rebuilt.
+    updatePanelSpacing();
     // The root fill is painted by paintEvent; a color/opacity/corner change is
     // not necessarily visible to the style engine, so request a repaint.
     update();
@@ -135,7 +165,10 @@ void BarWindow::relayout() {
     const BarConfig &bar = m_controller->config().bar;
     m_layout->setDirection(isHorizontal(bar.edge) ? QBoxLayout::LeftToRight
                                                   : QBoxLayout::TopToBottom);
-    configureShell();
+    // A length/thickness edit changes how much room the panels have. The
+    // per-tick relayout is a no-op when the shell geometry is unchanged.
+    if (configureShell())
+        updatePanelSpacing();
 }
 
 QScreen *BarWindow::targetScreen() const {
@@ -155,19 +188,19 @@ QScreen *BarWindow::targetScreen() const {
     return screens.isEmpty() ? nullptr : screens.front();
 }
 
-void BarWindow::configureShell() {
+bool BarWindow::configureShell() {
     QWindow *handle = windowHandle();
     if (!handle) {
         winId();
         handle = windowHandle();
     }
     if (!handle)
-        return;
+        return false;
 
     auto *shell = LayerShellQt::Window::get(handle);
     if (!shell) {
         std::cerr << "xerotop-qt: layer-shell is unavailable; falling back to a normal window\n";
-        return;
+        return false;
     }
 
     const BarConfig &bar = m_controller->config().bar;
@@ -251,6 +284,7 @@ void BarWindow::configureShell() {
     }
 
     setFixedSize(desired);
+    return !unchanged;
 }
 
 void BarWindow::rebuildPanels() {
@@ -300,6 +334,8 @@ void BarWindow::rebuildPanels() {
         if (panel.update)
             panel.update();
     }
+
+    updatePanelSpacing();
 
     m_scheduler.start(&m_panels, config.power.batteryIntervalMultiplier, config.bar.smooth,
                       config.bar.smoothBattery);

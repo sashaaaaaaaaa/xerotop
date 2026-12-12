@@ -1,5 +1,6 @@
-// Header clock tests: AM/PM formatting and baseline alignment. Builds the
-// panel offscreen, so no compositor is required.
+// Header clock tests: AM/PM formatting, baseline alignment and the panel
+// label/value font sizing. Builds the panels offscreen, so no compositor is
+// required.
 
 #include <cstdlib>
 #include <ctime>
@@ -89,6 +90,29 @@ int main(int argc, char **argv) {
           "AM/PM is vertically centred on the clock text");
     check(ampm->fontMetrics().height() < time->fontMetrics().height(),
           "AM/PM keeps the smaller suffix font");
+
+    // QSS text rules must carry the theme's font size. Setting only the family
+    // leaves qlabels at Qt's default 10 pt, silently ignoring `[font] normal`
+    // and making every panel row taller than the GTK bar.
+    {
+        xerotop::PanelConfig cpuConfig;
+        cpuConfig.kind = "cpu";
+        auto cpu = xerotop::buildPanel(cpuConfig, context);
+        check(cpu.has_value(), "cpu panel builds");
+        if (cpu) {
+            cpu->update();
+            QWidget *cpuRoot = cpu->widget;
+            cpuRoot->setStyleSheet(xerotop::buildStylesheet(theme, config));
+            cpuRoot->show();
+            QApplication::processEvents();
+            QLabel *name = labelWithRole(cpuRoot, "label");
+            QLabel *value = labelWithRole(cpuRoot, "value");
+            check(name && name->font().pixelSize() == theme.fontNormal,
+                  "panel labels use the theme's normal font size");
+            check(value && value->font().pixelSize() == theme.fontNormal,
+                  "panel values use the theme's normal font size");
+        }
+    }
 
     if (failures == 0)
         std::cout << "header panel tests passed\n";

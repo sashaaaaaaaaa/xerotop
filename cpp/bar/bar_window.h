@@ -56,7 +56,11 @@ private:
     void onTick();
     void clearPanels();
     void rebuildPanels();
-    void configureShell();
+    /// Tighten the gap between panels when the bar is too short for their
+    /// natural size, so Qt does not squeeze (and clip) the panel contents.
+    void updatePanelSpacing();
+    /// Apply the shell geometry. Returns true when the geometry changed.
+    bool configureShell();
     QScreen *targetScreen() const;
 
     BarController *m_controller = nullptr;
