@@ -79,8 +79,23 @@ Actions liveActions(const LiveConfig &liveConfig) {
     return liveConfig ? liveConfig().actions : Actions{};
 }
 
+/// GTK sizes a header glyph button as the glyph advance plus the 4 px CSS
+/// padding on each side. QToolButton's style adds roughly 13 px more, which on
+/// the narrow bar pushes the power/lock glyphs up against the centred clock.
+/// Size it like GTK so the buttons stay a little further out.
+class HeaderGlyphButton : public QToolButton {
+public:
+    using QToolButton::QToolButton;
+
+    QSize sizeHint() const override {
+        const QSize base = QToolButton::sizeHint();
+        return QSize(fontMetrics().horizontalAdvance(text()) + 8, base.height());
+    }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+};
+
 QToolButton *headerButton(const HeaderButton &button, const LiveConfig &liveConfig) {
-    auto *btn = new QToolButton;
+    auto *btn = new HeaderGlyphButton;
     btn->setProperty("role", "hbtn");
     btn->setProperty("interactive", true);
     btn->setAutoRaise(true);

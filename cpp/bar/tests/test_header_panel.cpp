@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QPoint>
 #include <QString>
+#include <QToolButton>
 #include <QWidget>
 
 #include "config.h"
@@ -90,6 +91,33 @@ int main(int argc, char **argv) {
           "AM/PM is vertically centred on the clock text");
     check(ampm->fontMetrics().height() < time->fontMetrics().height(),
           "AM/PM keeps the smaller suffix font");
+
+    // The bar is only as wide as its thickness, so the centred clock and the
+    // edge-aligned header buttons share a narrow row. QToolButton's style adds
+    // enough padding that the glyphs end up nearly touching the clock text;
+    // keep a visible gap around the clock like the GTK bar.
+    {
+        root->resize(136, 120);
+        QApplication::processEvents();
+        QWidget *timeWidget = time->parentWidget();
+        const QPoint timePos = timeWidget->mapTo(root, QPoint(0, 0));
+        QList<QToolButton *> buttons;
+        for (QToolButton *button : root->findChildren<QToolButton *>()) {
+            if (button->property("role").toString() == QLatin1String("hbtn"))
+                buttons.push_back(button);
+        }
+        check(buttons.size() == 2, "header builds the power and lock buttons");
+        for (QToolButton *button : buttons) {
+            const QPoint pos = button->mapTo(root, QPoint(0, 0));
+            if (pos.x() < timePos.x()) {
+                check(pos.x() + button->width() + 2 <= timePos.x(),
+                      "power button clears the clock text");
+            } else {
+                check(pos.x() >= timePos.x() + timeWidget->width() + 2,
+                      "lock button clears the clock text");
+            }
+        }
+    }
 
     // QSS text rules must carry the theme's font size. Setting only the family
     // leaves qlabels at Qt's default 10 pt, silently ignoring `[font] normal`
