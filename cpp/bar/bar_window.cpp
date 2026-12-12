@@ -14,6 +14,7 @@
 #include <QPainterPath>
 #include <QScreen>
 #include <QTimer>
+#include <QVBoxLayout>
 #include <QWindow>
 
 #include "panels/panel.h"
@@ -21,6 +22,7 @@
 #include "platform/taskbar.h"
 #include "platform/tray.h"
 #include "style.h"
+#include "widgets/meter_widgets.h"
 
 namespace xerotop {
 namespace {
@@ -148,6 +150,36 @@ void BarWindow::refreshPanelLayouts() {
     }
 }
 
+void BarWindow::applyThemeStyles() {
+    const Theme &theme = m_controller->theme();
+    const Config &config = m_controller->config();
+
+    const int meterHeight = config.bar.meterThickness > 0
+                                ? std::max(2, config.bar.meterThickness)
+                                : std::max(2, theme.metrics.meterHeight > 0
+                                                   ? theme.metrics.meterHeight
+                                                   : 7);
+    for (Graph *graph : findChildren<Graph *>())
+        graph->setThemeStyle(theme);
+    for (BarMeter *meter : findChildren<BarMeter *>()) {
+        meter->setThemeStyle(theme);
+        meter->setMeterHeight(meterHeight);
+    }
+    for (CoresMeter *meter : findChildren<CoresMeter *>())
+        meter->setThemeStyle(theme);
+
+    const int padding = std::max(0, theme.metrics.panelPadding);
+    const int spacing = std::max(0, theme.metrics.panelSpacing);
+    for (QWidget *panel : findChildren<QWidget *>()) {
+        if (panel->property("role").toString() != QLatin1String("panel"))
+            continue;
+        if (auto *layout = qobject_cast<QVBoxLayout *>(panel->layout())) {
+            layout->setContentsMargins(padding, 0, padding, 0);
+            layout->setSpacing(spacing);
+        }
+    }
+}
+
 void BarWindow::apply() {
     m_scheduler.stop();
     clearPanels();
@@ -161,6 +193,10 @@ void BarWindow::restyle() {
     const Theme &theme = m_controller->theme();
     setFont(barFont(theme, config));
     setStyleSheet(buildStylesheet(theme, config));
+    // Theme metrics and meter/chart styles apply to the existing widgets, so a
+    // metrics-only edit never rebuilds the panels (and never drops graph
+    // history).
+    applyThemeStyles();
     // A font-size/theme edit changes both the panel size hints and the row
     // metrics (icons, value widths); let width-aware rows re-measure before
     // the panel spacing is recomputed.

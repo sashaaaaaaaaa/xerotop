@@ -18,6 +18,54 @@
 
 namespace xerotop {
 
+/// How a level meter is filled. `glossy` is the historical gradient, `flat` is
+/// a solid fill and `krell` is a compact, hard-edged neon bar.
+enum class MeterStyle { Glossy, Flat, Krell };
+
+/// Theme-owned spacing and sizing. Defaults reproduce the historical layout.
+struct ThemeMetrics {
+    /// Inner hex padding of a panel box.
+    int panelPadding = 4;
+    /// Gap between widgets stacked inside a panel.
+    int panelSpacing = 2;
+    /// Gap between the label/meter/reading parts of a row.
+    int rowSpacing = 4;
+    /// Level bar height; 0 means "use [bar] meter_thickness".
+    int meterHeight = 0;
+    /// Standard history chart height (mini charts keep their own height).
+    int chartHeight = 24;
+    /// Horizontal chart grid lines; 0 disables them.
+    int chartGridLines = 0;
+    int chartGridWidth = 1;
+    /// Width of meter icons; 0 means "auto" (label size).
+    int iconWidth = 24;
+    /// Optional panel border width; 0 disables it (themed surfaces use this).
+    int panelBorder = 0;
+
+    bool operator==(const ThemeMetrics &) const = default;
+};
+
+/// History chart painting style.
+struct ThemeGraph {
+    std::string gridColor = "#667788";
+    double gridOpacity = 0.18;
+    int lineWidth = 1;
+    double fillOpacity = 0.35;
+
+    bool operator==(const ThemeGraph &) const = default;
+};
+
+/// Level meter painting style.
+struct ThemeMeter {
+    MeterStyle style = MeterStyle::Glossy;
+    std::string track = "#ffffff";
+    double trackOpacity = 0.10;
+    /// Empty means "use the series colour".
+    std::string indicator = "";
+
+    bool operator==(const ThemeMeter &) const = default;
+};
+
 struct Theme {
     std::string fontFamily = "FiraCode Nerd Font Mono";
     std::string background = "#101014";
@@ -35,6 +83,9 @@ struct Theme {
     std::string ledOn = "#5fd75f";
     std::string graphBackground = "#000000";
     double graphBackgroundOpacity = 0.25;
+    ThemeMetrics metrics;
+    ThemeGraph graph;
+    ThemeMeter meter;
     std::optional<std::vector<TempSensor>> sensors;
     std::optional<std::vector<HeaderButton>> header;
 
@@ -64,6 +115,9 @@ std::string normalizeHex(std::string_view text);
 std::string lightenHex(std::string_view text, double factor);
 std::string sanitizeFont(std::string_view name);
 Rgba rgbaFromHex(std::string_view text, double alpha);
+
+std::optional<MeterStyle> meterStyleFromToml(std::string_view text);
+std::string_view meterStyleToToml(MeterStyle style);
 
 /// One built-in theme. Defined by a generated translation unit that embeds
 /// `themes/*.toml`, mirroring the Rust `include_str!` list.

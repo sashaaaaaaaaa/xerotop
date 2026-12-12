@@ -27,7 +27,7 @@ namespace {
 
 constexpr int graphHeight = 24;
 constexpr int miniHeight = 14;
-constexpr int iconWidth = 24;
+constexpr int defaultIconWidth = 24;
 constexpr int meterLengthHorizontal = 56;
 constexpr int graphWidthHorizontal = 80;
 
@@ -38,19 +38,34 @@ constexpr int narrowContentWidth = 116;
 /// The same threshold in panel-box coordinates (4 px padding on each side).
 constexpr int narrowPanelWidth = narrowContentWidth + 8;
 
-int meterHeight(const Config &config) { return std::max(2, config.bar.meterThickness); }
+int iconWidthFor(const Theme &theme) {
+    return theme.metrics.iconWidth > 0 ? theme.metrics.iconWidth : defaultIconWidth;
+}
+
+int meterHeight(const Config &config, const Theme &theme) {
+    if (config.bar.meterThickness > 0)
+        return std::max(2, config.bar.meterThickness);
+    const int themed = theme.metrics.meterHeight;
+    return std::max(2, themed > 0 ? themed : 7);
+}
 
 Graph *createGraph(const PanelConfig &config, const PanelContext &context, int height,
                    GraphScale scale, Rgba color, double minSpan = 0.0) {
-    const int resolvedHeight =
-        config.graphHeight && *config.graphHeight > 0 ? *config.graphHeight : height;
+    const bool configHeight = config.graphHeight && *config.graphHeight > 0;
+    // Standard charts follow the theme height; compact (mini) charts keep the
+    // smaller fallback the panel chose, and an explicit graph_height always
+    // wins.
+    const bool themedHeight = !configHeight && height == graphHeight;
+    const int fallback = themedHeight ? std::max(1, context.theme.metrics.chartHeight) : height;
+    const int resolvedHeight = configHeight ? *config.graphHeight : fallback;
     const double window =
         config.graphWindow && *config.graphWindow > 0.0 ? *config.graphWindow : 0.0;
     const double gamma =
         scale == GraphScale::Fixed ? 1.0 : context.config.bar.graphGamma;
     auto *graph = new Graph(resolvedHeight, scale, gamma,
                             {{color, true}}, std::max(0.1, config.interval), context.smooth,
-                            minSpan, window, graphBackground(context.theme));
+                            minSpan, window, graphBackground(context.theme), themedHeight);
+    graph->setThemeStyle(context.theme);
     if (context.horizontal) {
         const int width =
             config.graphWidth && *config.graphWidth > 0 ? *config.graphWidth : graphWidthHorizontal;
@@ -80,16 +95,25 @@ public:
     std::function<void()> onClick;
     std::function<void()> onRightClick;
 
-    void setParts(QLabel *icon, BarMeter *bar, QLabel *value, bool horizontal) {
+    void setParts(QLabel *icon, BarMeter *bar, QLabel *value, bool horizontal, int wideIconWidth,
+                  int rowSpacing) {
         m_icon = icon;
         m_bar = bar;
         m_value = value;
         m_horizontal = horizontal;
+        m_wideIconWidth = std::max(1, wideIconWidth);
+        m_rowSpacing = std::max(0, rowSpacing);
         for (QWidget *widget : {static_cast<QWidget *>(icon), static_cast<QWidget *>(bar),
                                 static_cast<QWidget *>(value)}) {
             if (widget && widget->parentWidget() != this)
                 widget->setParent(this);
         }
+        relayout();
+    }
+
+    void setMetrics(int wideIconWidth, int rowSpacing) {
+        m_wideIconWidth = std::max(1, wideIconWidth);
+        m_rowSpacing = std::max(0, rowSpacing);
         relayout();
     }
 
@@ -103,8 +127,8 @@ public:
         const bool narrow = !m_horizontal && w > 0 && w < narrowContentWidth + 8;
         const int marginX = narrow ? 2 : 4;
         const int marginY = 1;
-        const int spacing = narrow ? 2 : 4;
-        const int icon = narrow ? 18 : iconWidth;
+        const int spacing = narrow ? std::max(2, m_rowSpacing / 2) : m_rowSpacing;
+        const int icon = narrow ? std::min(18, m_wideIconWidth) : m_wideIconWidth;
         const int valueWidth =
             m_value->fontMetrics().horizontalAdvance(QStringLiteral("100%")) + 4;
         if (m_value->minimumWidth() != valueWidth)
@@ -169,16 +193,18 @@ private:
     BarMeter *m_bar = nullptr;
     QLabel *m_value = nullptr;
     bool m_horizontal = false;
+    int m_wideIconWidth = defaultIconWidth;
+    int m_rowSpacing = 4;
     int m_hintWidth = 60;
     int m_hintHeight = 20;
 };
 
 std::optional<Panel> buildCpu(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox();
+    QWidget *root = panelBox(context.theme.metrics);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
     const QString name = config.core < 0 ? QStringLiteral("CPU")
                                          : QStringLiteral("CPU%1").arg(config.core);
-    auto [row, value] = headerRow(name, config.showLabel);
+    auto [row, value] = headerRow(name, config.showLabel, context.theme.metrics.panelSpacing);
     layout->addWidget(row);
 
     Graph *graph = config.graph
@@ -214,9 +240,9 @@ std::optional<Panel> buildCpu(const PanelConfig &config, const PanelContext &con
 }
 
 std::optional<Panel> buildMemory(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox();
+    QWidget *root = panelBox(context.theme.metrics);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
-    auto [row, value] = headerRow(QStringLiteral("MEM"), config.showLabel);
+    auto [row, value] = headerRow(QStringLiteral("MEM"), config.showLabel, context.theme.metrics.panelSpacing);
     layout->addWidget(row);
 
     Graph *graph = config.graph
@@ -241,9 +267,9 @@ std::optional<Panel> buildMemory(const PanelConfig &config, const PanelContext &
 }
 
 std::optional<Panel> buildGpu(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox();
+    QWidget *root = panelBox(context.theme.metrics);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
-    auto [row, value] = headerRow(QStringLiteral("GPU"), config.showLabel);
+    auto [row, value] = headerRow(QStringLiteral("GPU"), config.showLabel, context.theme.metrics.panelSpacing);
     layout->addWidget(row);
 
     Graph *graph = config.graph
@@ -277,9 +303,9 @@ std::optional<Panel> buildGpu(const PanelConfig &config, const PanelContext &con
 }
 
 std::optional<Panel> buildDisk(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox();
+    QWidget *root = panelBox(context.theme.metrics);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
-    auto [row, value] = headerRow(QStringLiteral("DISK"), config.showLabel);
+    auto [row, value] = headerRow(QStringLiteral("DISK"), config.showLabel, context.theme.metrics.panelSpacing);
     layout->addWidget(row);
     if (!config.showCapacity)
         value->setText(QString());
@@ -291,8 +317,9 @@ std::optional<Panel> buildDisk(const PanelConfig &config, const PanelContext &co
         auto *usageLayout = new QHBoxLayout(usageRow);
         usageLayout->setContentsMargins(0, 0, 0, 0);
         usageLayout->setSpacing(6);
-        capacityBar = new BarMeter(meterHeight(context.config), 100.0,
+        capacityBar = new BarMeter(meterHeight(context.config, context.theme), 100.0,
                                    context.theme.palette().cyan);
+        capacityBar->setThemeStyle(context.theme);
         meterFill(capacityBar, context.horizontal);
         capacityLabel = subLabel();
         capacityLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -357,9 +384,9 @@ std::optional<Panel> buildDisk(const PanelConfig &config, const PanelContext &co
 }
 
 std::optional<Panel> buildNet(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox();
+    QWidget *root = panelBox(context.theme.metrics);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
-    auto [row, value] = headerRow(QStringLiteral("NET"), config.showLabel);
+    auto [row, value] = headerRow(QStringLiteral("NET"), config.showLabel, context.theme.metrics.panelSpacing);
     layout->addWidget(row);
 
     const Rgba cyan = context.theme.palette().cyan;
@@ -401,17 +428,17 @@ std::optional<Panel> buildNet(const PanelConfig &config, const PanelContext &con
     return panel;
 }
 
-std::optional<Panel> buildUptime(const PanelConfig &config, const PanelContext &) {
-    QWidget *root = panelBox();
+std::optional<Panel> buildUptime(const PanelConfig &config, const PanelContext &context) {
+    QWidget *root = panelBox(context.theme.metrics);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
 
     auto *row = new QWidget;
     auto *rowLayout = new QHBoxLayout(row);
     rowLayout->setContentsMargins(0, 0, 0, 0);
-    rowLayout->setSpacing(4);
+    rowLayout->setSpacing(context.theme.metrics.rowSpacing);
 
     auto *icon = panelLabel(QStringLiteral("\uF250"), "meter-icon");
-    icon->setFixedWidth(iconWidth);
+    icon->setFixedWidth(iconWidthFor(context.theme));
     icon->setAlignment(Qt::AlignCenter);
     auto *value = panelLabel(QStringLiteral("--"), "value");
     value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -455,11 +482,16 @@ std::optional<Panel> buildUptime(const PanelConfig &config, const PanelContext &
                 load->setText(QString());
         }
     };
+    panel.relayout = [icon, row, theme = &context.theme] {
+        icon->setFixedWidth(iconWidthFor(*theme));
+        if (auto *layout = qobject_cast<QHBoxLayout *>(row->layout()))
+            layout->setSpacing(theme->metrics.rowSpacing);
+    };
     return panel;
 }
 
 std::optional<Panel> buildKeyboard(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox();
+    QWidget *root = panelBox(context.theme.metrics);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
 
     auto *row = new QWidget;
@@ -468,7 +500,7 @@ std::optional<Panel> buildKeyboard(const PanelConfig &config, const PanelContext
     rowLayout->setSpacing(2);
 
     auto *icon = panelLabel(QStringLiteral("\uF11C"), "meter-icon");
-    icon->setFixedWidth(iconWidth);
+    icon->setFixedWidth(iconWidthFor(context.theme));
     icon->setAlignment(Qt::AlignCenter);
     rowLayout->addWidget(icon);
     rowLayout->addStretch(1);
@@ -522,15 +554,16 @@ std::optional<Panel> buildKeyboard(const PanelConfig &config, const PanelContext
         }
     };
     panel.relayout = [root, horizontal = context.horizontal, icon, leds, states, compact, onStyle,
-                      offStyle, onCompact, offCompact] {
+                      offStyle, onCompact, offCompact, theme = &context.theme] {
         const bool narrow =
             !horizontal && root->width() > 0 && root->width() < narrowPanelWidth;
         *compact = narrow;
         // At 100 px there is no room for the glyph plus three LED chips; drop
         // the glyph and tighten the chip padding. The LEDs are the useful part.
+        icon->setFixedWidth(iconWidthFor(*theme));
         icon->setVisible(!narrow);
         if (auto *rowLayout = qobject_cast<QHBoxLayout *>(icon->parentWidget()->layout()))
-            rowLayout->setSpacing(narrow ? 2 : 4);
+            rowLayout->setSpacing(narrow ? 2 : theme->metrics.rowSpacing);
         for (std::size_t i = 0; i < leds.size(); ++i)
             leds[i]->setStyleSheet((*states)[i] ? (narrow ? onCompact : onStyle)
                                                 : (narrow ? offCompact : offStyle));
@@ -539,12 +572,14 @@ std::optional<Panel> buildKeyboard(const PanelConfig &config, const PanelContext
 }
 
 std::optional<Panel> buildCores(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox();
+    QWidget *root = panelBox(context.theme.metrics);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
-    auto [row, value] = headerRow(QStringLiteral("CPU"), config.showLabel);
+    auto [row, value] = headerRow(QStringLiteral("CPU"), config.showLabel, context.theme.metrics.panelSpacing);
     layout->addWidget(row);
 
-    auto *cores = new CoresMeter(graphHeight, context.theme.palette().green);
+    auto *cores = new CoresMeter(std::max(1, context.theme.metrics.chartHeight),
+                                 context.theme.palette().green);
+    cores->setThemeStyle(context.theme);
     cores->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     layout->addWidget(cores);
 
@@ -571,7 +606,7 @@ std::optional<Panel> buildTop(const PanelConfig &config, const PanelContext &con
         std::clamp<std::size_t>(config.count.value_or(5), 1, 20);
     const int columns = std::max(1, config.columns.value_or(1));
 
-    auto *root = context.horizontal ? new QWidget : panelBox();
+    auto *root = context.horizontal ? new QWidget : panelBox(context.theme.metrics);
     QBoxLayout *rootLayout = nullptr;
     if (context.horizontal) {
         auto *layout = new QHBoxLayout(root);
@@ -669,13 +704,15 @@ MeterRowParts makeMeterRow(const PanelContext &context, const Rgba &color) {
     parts.icon = panelLabel(QString(), "meter-icon");
     parts.icon->setAlignment(Qt::AlignCenter);
     parts.icon->setTextFormat(Qt::RichText);
-    parts.bar = new BarMeter(meterHeight(context.config), 100.0, color);
+    parts.bar = new BarMeter(meterHeight(context.config, context.theme), 100.0, color);
+    parts.bar->setThemeStyle(context.theme);
     parts.value = panelLabel(QStringLiteral("--"), "value");
     parts.value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     parts.value->setMinimumWidth(
         parts.value->fontMetrics().horizontalAdvance(QStringLiteral("100%")) + 4);
 
-    parts.row->setParts(parts.icon, parts.bar, parts.value, context.horizontal);
+    parts.row->setParts(parts.icon, parts.bar, parts.value, context.horizontal,
+                        iconWidthFor(context.theme), context.theme.metrics.rowSpacing);
     return parts;
 }
 
@@ -707,7 +744,9 @@ std::optional<Panel> buildBattery(const PanelConfig &config, const PanelContext 
             bar->setValue(100.0);
         }
     };
-    panel.relayout = [row = parts.row] { row->relayout(); };
+    panel.relayout = [row = parts.row, theme = &context.theme] {
+        row->setMetrics(iconWidthFor(*theme), theme->metrics.rowSpacing);
+    };
     return panel;
 }
 
@@ -753,7 +792,9 @@ std::optional<Panel> buildVolume(const PanelConfig &config, const PanelContext &
     panel.widget = parts.row;
     panel.interval = std::max(0.1, config.interval);
     panel.update = refresh;
-    panel.relayout = [row = parts.row] { row->relayout(); };
+    panel.relayout = [row = parts.row, theme = &context.theme] {
+        row->setMetrics(iconWidthFor(*theme), theme->metrics.rowSpacing);
+    };
     return panel;
 }
 
@@ -781,7 +822,9 @@ std::optional<Panel> buildBrightness(const PanelConfig &config, const PanelConte
     panel.widget = parts.row;
     panel.interval = std::max(0.1, config.interval);
     panel.update = refresh;
-    panel.relayout = [row = parts.row] { row->relayout(); };
+    panel.relayout = [row = parts.row, theme = &context.theme] {
+        row->setMetrics(iconWidthFor(*theme), theme->metrics.rowSpacing);
+    };
     return panel;
 }
 
@@ -816,7 +859,7 @@ public:
     }
 
     void setParts(QLabel *name, BarMeter *bar, QLabel *value, Graph *graph, int nameWidth,
-                  int valueChars, bool horizontal) {
+                  int valueChars, bool horizontal, int rowSpacing) {
         m_name = name;
         m_bar = bar;
         m_value = value;
@@ -824,6 +867,7 @@ public:
         m_nameWidth = std::max(0, nameWidth);
         m_valueChars = std::max(1, valueChars);
         m_horizontal = horizontal;
+        m_rowSpacing = std::max(0, rowSpacing);
         for (QWidget *widget : {static_cast<QWidget *>(name), static_cast<QWidget *>(bar),
                                 static_cast<QWidget *>(value), static_cast<QWidget *>(graph)}) {
             if (widget && widget->parentWidget() != this)
@@ -840,7 +884,7 @@ public:
 
         const int w = width();
         const bool narrow = !m_horizontal && w > 0 && w < narrowContentWidth;
-        const int spacing = narrow ? 2 : 4;
+        const int spacing = narrow ? std::max(2, m_rowSpacing / 2) : m_rowSpacing;
         const int graphWidth = narrow ? 18 : 30;
         const int barMin = 10;
 
@@ -911,6 +955,14 @@ public:
     QSize sizeHint() const override { return QSize(m_hintWidth, m_hintHeight); }
     QSize minimumSizeHint() const override { return QSize(0, m_hintHeight); }
 
+    void setRowSpacing(int spacing) {
+        const int value = std::max(0, spacing);
+        if (value == m_rowSpacing)
+            return;
+        m_rowSpacing = value;
+        relayout();
+    }
+
 protected:
     void resizeEvent(QResizeEvent *event) override {
         QWidget::resizeEvent(event);
@@ -925,6 +977,7 @@ private:
     int m_nameWidth = 0;
     int m_valueChars = 3;
     bool m_horizontal = false;
+    int m_rowSpacing = 4;
     int m_hintWidth = 60;
     int m_hintHeight = 16;
 };
@@ -940,7 +993,7 @@ Rgba hexRgba(const std::string &hex, const Rgba &fallback) {
 }
 
 std::optional<Panel> buildSensors(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox();
+    QWidget *root = panelBox(context.theme.metrics);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
 
     auto *head = panelLabel(QStringLiteral("SENSORS"), "label");
@@ -1045,10 +1098,12 @@ std::optional<Panel> buildSensors(const PanelConfig &config, const PanelContext 
 
         if (kind == SensorRowKind::Fan) {
             const double max = fanMax > 0.0 ? fanMax : fanMaxRpm;
-            entry.bar = new BarMeter(meterHeight(context.config), max, color);
+            entry.bar = new BarMeter(meterHeight(context.config, context.theme), max, color);
+            entry.bar->setThemeStyle(context.theme);
             meterFill(entry.bar, context.horizontal);
         } else if (kind != SensorRowKind::Voltage) {
-            entry.bar = new BarMeter(meterHeight(context.config), 100.0, color);
+            entry.bar = new BarMeter(meterHeight(context.config, context.theme), 100.0, color);
+            entry.bar->setThemeStyle(context.theme);
             meterFill(entry.bar, context.horizontal);
         }
 
@@ -1062,12 +1117,13 @@ std::optional<Panel> buildSensors(const PanelConfig &config, const PanelContext 
                                     context.config.bar.graphGamma, {{color, true}},
                                     std::max(0.1, config.interval), context.smooth, minSpan,
                                     window, graphBackground(context.theme));
+            entry.graph->setThemeStyle(context.theme);
             entry.graph->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         }
 
         // GTK order: label, bar, reading, trend graph.
         rowWidget->setParts(name, entry.bar, value, entry.graph, charWidth * chars, valueChars,
-                            context.horizontal);
+                            context.horizontal, context.theme.metrics.rowSpacing);
         layout->addWidget(rowWidget);
         rows.push_back(entry);
     }
@@ -1138,10 +1194,12 @@ std::optional<Panel> buildSensors(const PanelConfig &config, const PanelContext 
                 row.graph->setSmooth(smooth);
         }
     };
-    panel.relayout = [rows] {
+    panel.relayout = [rows, theme = &context.theme] {
         for (const SensorRow &row : rows) {
-            if (row.row)
-                row.row->relayout();
+            if (!row.row)
+                continue;
+            row.row->setRowSpacing(theme->metrics.rowSpacing);
+            row.row->relayout();
         }
     };
     return panel;

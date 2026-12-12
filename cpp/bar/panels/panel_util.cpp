@@ -53,12 +53,13 @@ void ElidedLabel::updateElision() {
     setToolTip(m_full);
 }
 
-QWidget *panelBox() {
+QWidget *panelBox(const ThemeMetrics &metrics) {
     auto *box = new QWidget;
     box->setProperty("role", "panel");
     auto *layout = new QVBoxLayout(box);
-    layout->setContentsMargins(4, 0, 4, 0);
-    layout->setSpacing(2);
+    layout->setContentsMargins(std::max(0, metrics.panelPadding), 0,
+                               std::max(0, metrics.panelPadding), 0);
+    layout->setSpacing(std::max(0, metrics.panelSpacing));
     return box;
 }
 
@@ -76,11 +77,11 @@ QLabel *subLabel(const QString &text) {
     return label;
 }
 
-std::pair<QWidget *, QLabel *> headerRow(const QString &title, bool showLabel) {
+std::pair<QWidget *, QLabel *> headerRow(const QString &title, bool showLabel, int spacing) {
     auto *row = new QWidget;
     auto *layout = new QHBoxLayout(row);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(2);
+    layout->setSpacing(std::max(0, spacing));
 
     auto *name = panelLabel(title, "label");
     name->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);

@@ -320,6 +320,88 @@ void testThemes() {
     CHECK_EQ(edited.background, std::string("#123456"));
 }
 
+void testThemeMetrics() {
+    const Theme defaults = defaultTheme();
+    CHECK(defaults.metrics == ThemeMetrics{});
+    CHECK(defaults.graph == ThemeGraph{});
+    CHECK(defaults.meter == ThemeMeter{});
+    CHECK_EQ(defaults.metrics.panelPadding, 4);
+    CHECK_EQ(defaults.metrics.panelSpacing, 2);
+    CHECK_EQ(defaults.metrics.rowSpacing, 4);
+    CHECK_EQ(defaults.metrics.chartHeight, 24);
+    CHECK_EQ(defaults.metrics.iconWidth, 24);
+    CHECK(defaults.meter.style == MeterStyle::Glossy);
+
+    const std::string text = R"(
+font_family = "FiraCode Nerd Font Mono"
+[metrics]
+panel_padding = 6
+panel_spacing = 3
+row_spacing = 5
+meter_height = 9
+chart_height = 30
+chart_grid_lines = 3
+chart_grid_width = 2
+icon_width = 20
+panel_border = 1
+[graph]
+grid_color = "#112233"
+grid_opacity = 0.4
+line_width = 2
+fill_opacity = 0.5
+[meter]
+style = "flat"
+track = "#223344"
+track_opacity = 0.3
+indicator = "#aabbcc"
+)";
+    Diagnostics diagnostics;
+    const Theme parsed = parseThemeText(text, &diagnostics, true);
+    CHECK(diagnostics.ok());
+    CHECK_EQ(parsed.metrics.panelPadding, 6);
+    CHECK_EQ(parsed.metrics.panelSpacing, 3);
+    CHECK_EQ(parsed.metrics.rowSpacing, 5);
+    CHECK_EQ(parsed.metrics.meterHeight, 9);
+    CHECK_EQ(parsed.metrics.chartHeight, 30);
+    CHECK_EQ(parsed.metrics.chartGridLines, 3);
+    CHECK_EQ(parsed.metrics.chartGridWidth, 2);
+    CHECK_EQ(parsed.metrics.iconWidth, 20);
+    CHECK_EQ(parsed.metrics.panelBorder, 1);
+    CHECK_EQ(parsed.graph.gridColor, std::string("#112233"));
+    CHECK(std::abs(parsed.graph.gridOpacity - 0.4) < 1e-9);
+    CHECK_EQ(parsed.graph.lineWidth, 2);
+    CHECK(std::abs(parsed.graph.fillOpacity - 0.5) < 1e-9);
+    CHECK(parsed.meter.style == MeterStyle::Flat);
+    CHECK_EQ(parsed.meter.track, std::string("#223344"));
+    CHECK(std::abs(parsed.meter.trackOpacity - 0.3) < 1e-9);
+    CHECK_EQ(parsed.meter.indicator, std::string("#aabbcc"));
+
+    Diagnostics roundDiagnostics;
+    const Theme roundTripped = parseThemeText(toTomlText(parsed), &roundDiagnostics, true);
+    CHECK(roundDiagnostics.ok());
+    CHECK_EQ(roundTripped, parsed);
+    CHECK_EQ(roundTripped.metrics, parsed.metrics);
+    CHECK_EQ(roundTripped.graph, parsed.graph);
+    CHECK_EQ(roundTripped.meter, parsed.meter);
+
+    Diagnostics wrongType;
+    parseThemeText("[metrics]\npanel_padding = \"wide\"\n", &wrongType, true);
+    CHECK(!wrongType.ok());
+    const Theme lenient = parseThemeText("[metrics]\npanel_padding = \"wide\"\n", nullptr, false);
+    CHECK_EQ(lenient.metrics.panelPadding, 4);
+
+    Diagnostics unknownStyle;
+    const Theme fallback = parseThemeText("[meter]\nstyle = \"glow\"\n", &unknownStyle, true);
+    CHECK(!unknownStyle.ok());
+    CHECK(fallback.meter.style == MeterStyle::Glossy);
+
+    // Defaults keep the historical flat serialization.
+    const std::string defaultsText = toTomlText(defaults);
+    CHECK(defaultsText.find("[metrics]") == std::string::npos);
+    CHECK(defaultsText.find("[graph]") == std::string::npos);
+    CHECK(defaultsText.find("[meter]") == std::string::npos);
+}
+
 void testPanelKindsAndHeader() {
     const auto &kinds = panelKinds();
     CHECK_EQ(kinds.size(), std::size_t(19));
@@ -583,6 +665,7 @@ int main() {
     testStrictAndLenientFailures();
     testEnumAndLengthParsing();
     testThemes();
+    testThemeMetrics();
     testPanelKindsAndHeader();
     testSensors();
     testTierClassification();

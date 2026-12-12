@@ -22,18 +22,10 @@
 #include <QVBoxLayout>
 
 #include "header.h" // shared glyph table / default header buttons
+#include "panel_util.h"
 
 namespace xerotop {
 namespace {
-
-QWidget *panelBox() {
-    auto *box = new QWidget;
-    box->setProperty("role", "panel");
-    auto *layout = new QVBoxLayout(box);
-    layout->setContentsMargins(4, 0, 4, 0);
-    layout->setSpacing(2);
-    return box;
-}
 
 QLabel *panelLabel(const char *role, const QString &text = {}) {
     auto *label = new QLabel(text);
@@ -58,24 +50,6 @@ QString readProcFile(const char *path) {
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return {};
     return QString::fromUtf8(file.readAll()).trimmed();
-}
-
-QString fontSizeKey(FontSize size) {
-    switch (size) {
-    case FontSize::Small: return QStringLiteral("s");
-    case FontSize::Medium: return QStringLiteral("m");
-    case FontSize::Large: return QStringLiteral("l");
-    }
-    return QStringLiteral("s");
-}
-
-QString textColorKey(TextColor color) {
-    switch (color) {
-    case TextColor::Muted: return QStringLiteral("muted");
-    case TextColor::Label: return QStringLiteral("label");
-    case TextColor::Value: return QStringLiteral("value");
-    }
-    return QStringLiteral("muted");
 }
 
 using LiveConfig = std::function<const Config &()>;
@@ -763,7 +737,7 @@ QLabel *hostKernelLabel(const QString &text, FontSize font, TextColor color) {
 }
 
 std::optional<Panel> buildClock(const PanelConfig &config, const PanelContext &context, bool header) {
-    QWidget *box = panelBox();
+    QWidget *box = panelBox(context.theme.metrics);
 
     const Config &global = context.config;
     std::vector<HeaderButton> buttons = global.header.empty()

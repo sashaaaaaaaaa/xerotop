@@ -19,6 +19,16 @@ QColor toColor(const Rgba &rgba) {
     return color;
 }
 
+QColor trackColor(const ThemeMeter &meter) {
+    return toColor(rgbaFromHex(meter.track, std::clamp(meter.trackOpacity, 0.0, 1.0)));
+}
+
+QColor indicatorColor(const ThemeMeter &meter, const Rgba &fallback) {
+    if (meter.indicator.empty())
+        return toColor(fallback);
+    return toColor(rgbaFromHex(meter.indicator, fallback.a));
+}
+
 /// Clockwise rounded rectangle with a uniform radius.
 QPainterPath roundedRect(const QRectF &rect, double radius) {
     const double r = std::max(0.0, std::min(radius, std::min(rect.width(), rect.height()) / 2.0));
@@ -31,13 +41,14 @@ QPainterPath roundedRect(const QRectF &rect, double radius) {
 
 Graph::Graph(int height, GraphScale scale, double gamma, std::vector<GraphSeries> series,
              double intervalSeconds, bool smooth, double minSpan, double windowSeconds,
-             QColor background, QWidget *parent)
+             QColor background, bool followThemeHeight, QWidget *parent)
     : QWidget(parent),
       m_scale(scale),
       m_gamma(gamma > 0.0 ? gamma : 1.0),
       m_minSpan(std::max(0.0, minSpan)),
       m_window(windowSeconds > 0.0 ? windowSeconds : 60.0),
-      m_background(std::move(background)) {
+      m_background(std::move(background)),
+      m_followThemeHeight(followThemeHeight) {
     const double interval = std::max(0.05, intervalSeconds);
     m_capacity = std::clamp(static_cast<int>(std::ceil(m_window / interval)) + 2, 8, 2048);
     m_maxAge = m_window + interval * 2.0;
@@ -62,6 +73,21 @@ void Graph::setSmooth(bool on) {
         m_timer.stop();
         update();
     }
+}
+
+void Graph::setThemeStyle(const Theme &theme) {
+    m_background = toColor(rgbaFromHex(theme.graphBackground, theme.graphBackgroundOpacity));
+    m_gridColor = toColor(rgbaFromHex(theme.graph.gridColor, theme.graph.gridOpacity));
+    m_gridLines = std::max(0, theme.metrics.chartGridLines);
+    m_gridWidth = std::max(1, theme.metrics.chartGridWidth);
+    m_lineWidth = std::max(1, theme.graph.lineWidth);
+    m_fillOpacity = std::clamp(theme.graph.fillOpacity, 0.0, 1.0);
+    if (m_followThemeHeight) {
+        const int height = std::max(1, theme.metrics.chartHeight);
+        if (minimumHeight() != height)
+            setFixedHeight(height);
+    }
+    update();
 }
 
 std::size_t Graph::sampleCount() const {
@@ -93,14 +119,27 @@ void Graph::paintEvent(QPaintEvent *) {
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.fillRect(rect(), m_background);
 
+    const double chartWidth = this->width();
+    const double chartHeight = this->height();
+
+    if (m_gridLines > 0) {
+        painter.save();
+        painter.setPen(QPen(m_gridColor, m_gridWidth));
+        for (int i = 1; i <= m_gridLines; ++i) {
+            const double y = chartHeight * i / (m_gridLines + 1.0);
+            painter.drawLine(QPointF(0.0, y), QPointF(chartWidth, y));
+        }
+        painter.restore();
+    }
+
     std::size_t n = m_times.size();
     for (const Series &series : m_series)
         n = std::min(n, series.values.size());
     if (n == 0)
         return;
 
-    const double width = this->width();
-    const double height = this->height();
+    const double width = chartWidth;
+    const double height = chartHeight;
 
     double lo = 0.0;
     double hi = 1.0;
@@ -176,7 +215,7 @@ void Graph::paintEvent(QPaintEvent *) {
             area.lineTo(width, height);
             area.closeSubpath();
             QColor fill = color;
-            fill.setAlphaF(color.alphaF() * 0.35);
+            fill.setAlphaF(color.alphaF() * m_fillOpacity);
             painter.fillPath(area, fill);
         }
 
@@ -190,7 +229,7 @@ void Graph::paintEvent(QPaintEvent *) {
         for (std::size_t i = 1; i < n; ++i)
             line.lineTo(xof(i), yof(series.values[i]));
         line.lineTo(width, lastY);
-        painter.setPen(QPen(color, 1.0));
+        painter.setPen(QPen(color, m_lineWidth));
         painter.setBrush(Qt::NoBrush);
         painter.drawPath(line);
     }
@@ -199,6 +238,8 @@ void Graph::paintEvent(QPaintEvent *) {
 
 BarMeter::BarMeter(int height, double max, Rgba color, QWidget *parent)
     : QWidget(parent), m_max(max > 0.0 ? max : 100.0), m_color(color) {
+    m_track = QColor(255, 255, 255, 26);
+    m_indicator = toColor(color);
     setFixedHeight(height);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 }
@@ -208,36 +249,79 @@ void BarMeter::setValue(double value) {
     update();
 }
 
+void BarMeter::setThemeStyle(const Theme &theme) {
+    m_style = theme.meter.style;
+    m_track = trackColor(theme.meter);
+    m_indicator = indicatorColor(theme.meter, m_color);
+    update();
+}
+
+void BarMeter::setMeterHeight(int height) {
+    const int value = std::max(1, height);
+    if (minimumHeight() != value)
+        setFixedHeight(value);
+}
+
 void BarMeter::paintEvent(QPaintEvent *) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
 
     const QRectF rect(0.0, 0.0, width(), height());
-    painter.fillPath(roundedRect(rect, height() / 2.0), QColor(255, 255, 255, 26));
+    painter.fillPath(roundedRect(rect, height() / 2.0), m_track);
 
     const double fraction = std::clamp(m_value / m_max, 0.0, 1.0);
     const double fillWidth = width() * fraction;
     if (fillWidth <= 0.5)
         return;
 
-    const auto lite = [](double c) { return std::min(1.0, c + (1.0 - c) * 0.55); };
-    QLinearGradient gradient(0.0, 0.0, 0.0, height());
-    gradient.setColorAt(0.0, QColor::fromRgbF(lite(m_color.r), lite(m_color.g), lite(m_color.b),
-                                              m_color.a));
-    gradient.setColorAt(0.5, toColor(m_color));
-    gradient.setColorAt(1.0, QColor::fromRgbF(m_color.r * 0.55, m_color.g * 0.55,
-                                              m_color.b * 0.55, m_color.a));
-    painter.fillPath(roundedRect(QRectF(0.0, 0.0, fillWidth, height()), height() / 2.0),
-                     gradient);
+    const QColor base = m_indicator.isValid() ? m_indicator : toColor(m_color);
+    const QRectF fillRect(0.0, 0.0, fillWidth, height());
+    const double radius = height() / 2.0;
+
+    switch (m_style) {
+    case MeterStyle::Glossy: {
+        const auto lite = [](double c) { return std::min(1.0, c + (1.0 - c) * 0.55); };
+        QLinearGradient gradient(0.0, 0.0, 0.0, height());
+        gradient.setColorAt(0.0, QColor::fromRgbF(lite(base.redF()), lite(base.greenF()),
+                                                  lite(base.blueF()), base.alphaF()));
+        gradient.setColorAt(0.5, base);
+        gradient.setColorAt(1.0, QColor::fromRgbF(base.redF() * 0.55, base.greenF() * 0.55,
+                                                  base.blueF() * 0.55, base.alphaF()));
+        painter.fillPath(roundedRect(fillRect, radius), gradient);
+        break;
+    }
+    case MeterStyle::Flat:
+        painter.fillPath(roundedRect(fillRect, radius), base);
+        break;
+    case MeterStyle::Krell: {
+        // Hard-edged neon: solid core plus a bright 1 px top edge.
+        painter.fillPath(roundedRect(fillRect, radius), base);
+        QColor edge = base.lighter(150);
+        edge.setAlphaF(base.alphaF());
+        painter.fillRect(QRectF(1.0, 1.0, std::max(0.0, fillWidth - 2.0), 1.0), edge);
+        break;
+    }
+    }
 }
 
 CoresMeter::CoresMeter(int height, Rgba color, QWidget *parent) : QWidget(parent), m_color(color) {
+    m_track = QColor(255, 255, 255, 20);
+    m_indicator = toColor(color);
     setFixedHeight(height);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 }
 
 void CoresMeter::setValues(std::vector<double> values) {
     m_values = std::move(values);
+    update();
+}
+
+void CoresMeter::setThemeStyle(const Theme &theme) {
+    m_style = theme.meter.style;
+    m_track = trackColor(theme.meter);
+    m_indicator = indicatorColor(theme.meter, m_color);
+    if (minimumHeight() != std::max(1, theme.metrics.chartHeight))
+        setFixedHeight(std::max(1, theme.metrics.chartHeight));
     update();
 }
 
@@ -252,21 +336,38 @@ void CoresMeter::paintEvent(QPaintEvent *) {
     const double height = this->height();
     const double gap = n > 24 ? 1.0 : 2.0;
     const double barWidth = std::max(1.0, (width - gap * (n - 1)) / n);
-    const auto lite = [](double c) { return std::min(1.0, c + (1.0 - c) * 0.5); };
+    const QColor base = m_indicator.isValid() ? m_indicator : toColor(m_color);
 
     for (int i = 0; i < n; ++i) {
         const double x = i * (barWidth + gap);
-        painter.fillRect(QRectF(x, 0.0, barWidth, height), QColor(255, 255, 255, 20));
+        painter.fillRect(QRectF(x, 0.0, barWidth, height), m_track);
 
         const double fillHeight = height * std::clamp(m_values[i] / 100.0, 0.0, 1.0);
         if (fillHeight <= 0.5)
             continue;
-        QLinearGradient gradient(0.0, height - fillHeight, 0.0, height);
-        gradient.setColorAt(0.0, QColor::fromRgbF(lite(m_color.r), lite(m_color.g),
-                                                  lite(m_color.b), m_color.a));
-        gradient.setColorAt(1.0, QColor::fromRgbF(m_color.r * 0.6, m_color.g * 0.6,
-                                                  m_color.b * 0.6, m_color.a));
-        painter.fillRect(QRectF(x, height - fillHeight, barWidth, fillHeight), gradient);
+        const QRectF fillRect(x, height - fillHeight, barWidth, fillHeight);
+        switch (m_style) {
+        case MeterStyle::Glossy: {
+            const auto lite = [](double c) { return std::min(1.0, c + (1.0 - c) * 0.5); };
+            QLinearGradient gradient(0.0, height - fillHeight, 0.0, height);
+            gradient.setColorAt(0.0, QColor::fromRgbF(lite(base.redF()), lite(base.greenF()),
+                                                      lite(base.blueF()), base.alphaF()));
+            gradient.setColorAt(1.0, QColor::fromRgbF(base.redF() * 0.6, base.greenF() * 0.6,
+                                                      base.blueF() * 0.6, base.alphaF()));
+            painter.fillRect(fillRect, gradient);
+            break;
+        }
+        case MeterStyle::Flat:
+            painter.fillRect(fillRect, base);
+            break;
+        case MeterStyle::Krell: {
+            painter.fillRect(fillRect, base);
+            QColor edge = base.lighter(150);
+            edge.setAlphaF(base.alphaF());
+            painter.fillRect(QRectF(x, height - fillHeight, barWidth, 1.0), edge);
+            break;
+        }
+        }
     }
 }
 

@@ -87,20 +87,52 @@ strict writer (backup + atomic replace).
 
 ## Adding themes  ⚠️
 
-Themes live in `themes/<name>.toml` and are **palette + fonts only**. A theme may
-technically also carry `[[header]]` and `[[sensors]]` tables, but a theme switch
-**applies those to the user's config** — i.e. it overwrites the user's header
-buttons / sensor colors. That machinery exists only for the prefs
+Themes live in `themes/<name>.toml` and are **palette + fonts + metrics only**. A
+theme may technically also carry `[[header]]` and `[[sensors]]` tables, but a
+theme switch **applies those to the user's config** — i.e. it overwrites the
+user's header buttons / sensor colors. That machinery exists only for the prefs
 "Save + panel colors" button (theme bundles are resolved in C++ by
 `selectTheme()`). **When adding a distributable color preset, include ONLY the
-scalar palette/font fields — no `[[header]]` or `[[sensors]]` blocks.**
-(`gkrellm`/`nyz` are correct references; strip any header blocks you copy from a
-theme made via "Save + panel colors".)
+scalar palette/font fields (plus the optional style tables below) — no
+`[[header]]` or `[[sensors]]` blocks.** (`gkrellm`/`nyz` are correct references;
+strip any header blocks you copy from a theme made via "Save + panel colors".)
 
 Required fields (see any theme or `Theme::default()`): `font_family`, `background`,
 `foreground`, `label`, `muted`, `font_small/normal/large`, `green cyan amber red
 violet`, `led_on`, `graph_background`, `graph_background_opacity`. Use a Nerd Font
 for `font_family` or the glyphs render as tofu (default: `FiraCode Nerd Font Mono`).
+
+Optional style tables (omitted = current defaults, so old themes render
+unchanged). All three apply live through `BarWindow::restyle()` — no panel
+rebuild, graph history survives:
+
+```toml
+[metrics]                 # spacing/sizing overrides
+panel_padding = 4         # panel inner padding
+panel_spacing = 2         # gap between widgets inside a panel
+row_spacing = 4           # label/meter/reading gap in a row
+meter_height = 0          # 0 = use [bar] meter_thickness
+chart_height = 24         # standard chart height (mini charts keep theirs)
+chart_grid_lines = 0      # horizontal grid lines; 0 disables
+chart_grid_width = 1
+icon_width = 24
+panel_border = 0          # reserved for surface/panel work; not drawn yet
+
+[graph]
+grid_color = "#667788"
+grid_opacity = 0.18
+line_width = 1
+fill_opacity = 0.35
+
+[meter]
+style = "glossy"          # glossy | flat | krell
+track = "#ffffff"
+track_opacity = 0.10
+indicator = ""            # empty = use the series/palette colour
+```
+
+A panel's `graph_height`/`graph_width` still win over the theme, and a non-zero
+`[bar] meter_thickness` still wins over `[metrics] meter_height`.
 
 To ship a theme built into the binary, add its name to `XEROTOP_EMBEDDED_THEME_NAMES`
 in `CMakeLists.txt` — the configure step generates the embedded table, so it shows

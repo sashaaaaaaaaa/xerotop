@@ -39,8 +39,8 @@ private:
     QString m_full;
 };
 
-/// A vertical panel container with the standard 4 px horizontal padding.
-QWidget *panelBox();
+/// A vertical panel container with the theme's inner padding and spacing.
+QWidget *panelBox(const ThemeMetrics &metrics = ThemeMetrics{});
 
 QLabel *panelLabel(const QString &text, const char *role);
 
@@ -48,7 +48,7 @@ QLabel *subLabel(const QString &text = {});
 
 /// A header row: title on the left, value on the right. When `showLabel` is
 /// false the row is hidden but the value label still updates.
-std::pair<QWidget *, QLabel *> headerRow(const QString &title, bool showLabel);
+std::pair<QWidget *, QLabel *> headerRow(const QString &title, bool showLabel, int spacing = 2);
 
 /// Theme graph fill: background colour at the configured opacity.
 QColor graphBackground(const Theme &theme);

@@ -12,6 +12,7 @@
 #include <QWidget>
 
 #include "palette.h"
+#include "theme.h"
 
 namespace xerotop {
 
@@ -37,7 +38,7 @@ class Graph : public QWidget {
 public:
     Graph(int height, GraphScale scale, double gamma, std::vector<GraphSeries> series,
           double intervalSeconds, bool smooth, double minSpan, double windowSeconds,
-          QColor background, QWidget *parent = nullptr);
+          QColor background, bool followThemeHeight = false, QWidget *parent = nullptr);
 
     /// Push one new value per series.
     void push(const std::vector<double> &values);
@@ -45,6 +46,11 @@ public:
     /// Turn the per-frame scroll animation on/off without dropping history.
     void setSmooth(bool on);
     bool smooth() const { return m_timer.isActive(); }
+
+    /// Apply the theme's chart background, grid and line style. When the graph
+    /// follows the theme chart height (no per-panel `graph_height`), its fixed
+    /// height is updated too. Data is never touched.
+    void setThemeStyle(const Theme &theme);
 
     /// Number of samples currently held in the longest series (tests use this
     /// to prove that a layout change preserved graph history).
@@ -69,6 +75,12 @@ private:
     double m_maxAge = 60.0;
     int m_capacity = 8;
     QColor m_background;
+    QColor m_gridColor;
+    int m_gridLines = 0;
+    double m_gridWidth = 1.0;
+    double m_lineWidth = 1.0;
+    double m_fillOpacity = 0.35;
+    bool m_followThemeHeight = false;
     QTimer m_timer;
 };
 
@@ -81,6 +93,11 @@ public:
 
     void setValue(double value);
 
+    /// Apply the theme meter style, track colour and optional indicator colour.
+    void setThemeStyle(const Theme &theme);
+    /// Update the level-bar height after a theme/config metrics change.
+    void setMeterHeight(int height);
+
 protected:
     void paintEvent(QPaintEvent *event) override;
 
@@ -88,6 +105,9 @@ private:
     double m_max = 100.0;
     double m_value = 0.0;
     Rgba m_color;
+    MeterStyle m_style = MeterStyle::Glossy;
+    QColor m_track;
+    QColor m_indicator;
 };
 
 /// A row of small vertical bars — one per CPU core (conky-style), 0..100 each.
@@ -99,12 +119,18 @@ public:
 
     void setValues(std::vector<double> values);
 
+    /// Apply the theme meter style/track and the theme chart height.
+    void setThemeStyle(const Theme &theme);
+
 protected:
     void paintEvent(QPaintEvent *event) override;
 
 private:
     std::vector<double> m_values;
     Rgba m_color;
+    MeterStyle m_style = MeterStyle::Glossy;
+    QColor m_track;
+    QColor m_indicator;
 };
 
 } // namespace xerotop

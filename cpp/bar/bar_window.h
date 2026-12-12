@@ -61,6 +61,9 @@ private:
     void updatePanelSpacing();
     /// Re-measure width-dependent panel rows (sensors, meters, elided text).
     void refreshPanelLayouts();
+    /// Re-apply theme metrics and graph/meter painting to existing widgets
+    /// without rebuilding the panels (keeps graph history).
+    void applyThemeStyles();
     /// Apply the shell geometry. Returns true when the geometry changed.
     bool configureShell();
     QScreen *targetScreen() const;

@@ -132,7 +132,7 @@ void openTrayMenu(TrayHost *host, QWidget *parent, const TrayItem &item,
 }
 
 std::optional<Panel> buildTaskbarPanel(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox();
+    QWidget *root = panelBox(context.theme.metrics);
     auto *rootLayout = qobject_cast<QBoxLayout *>(root->layout());
     if (!rootLayout)
         return std::nullopt;
@@ -242,7 +242,7 @@ std::optional<Panel> buildTaskbarPanel(const PanelConfig &config, const PanelCon
 }
 
 std::optional<Panel> buildTrayPanel(const PanelConfig &, const PanelContext &context) {
-    QWidget *root = panelBox();
+    QWidget *root = panelBox(context.theme.metrics);
     auto *rootLayout = qobject_cast<QBoxLayout *>(root->layout());
     if (!rootLayout)
         return std::nullopt;

@@ -143,6 +143,22 @@ Rgba rgbaFromHex(std::string_view text, double alpha) {
                 static_cast<double>(b) / 255.0, alpha};
 }
 
+std::optional<MeterStyle> meterStyleFromToml(std::string_view text) {
+    if (text == "glossy") return MeterStyle::Glossy;
+    if (text == "flat") return MeterStyle::Flat;
+    if (text == "krell") return MeterStyle::Krell;
+    return std::nullopt;
+}
+
+std::string_view meterStyleToToml(MeterStyle style) {
+    switch (style) {
+    case MeterStyle::Glossy: return "glossy";
+    case MeterStyle::Flat: return "flat";
+    case MeterStyle::Krell: return "krell";
+    }
+    return "glossy";
+}
+
 std::vector<std::string> embeddedThemeNames() {
     std::vector<std::string> names;
     names.reserve(embeddedThemes().size());
@@ -248,6 +264,41 @@ Theme parseTheme(const toml::table &root, Diagnostics *diagnostics, bool strict)
     theme.graphBackgroundOpacity =
         r.number("graph_background_opacity", theme.graphBackgroundOpacity);
 
+    if (const toml::table *metrics = r.section("metrics")) {
+        Reader m(*metrics, diagnostics, "metrics", strict);
+        theme.metrics.panelPadding =
+            m.intValue("panel_padding", theme.metrics.panelPadding);
+        theme.metrics.panelSpacing =
+            m.intValue("panel_spacing", theme.metrics.panelSpacing);
+        theme.metrics.rowSpacing = m.intValue("row_spacing", theme.metrics.rowSpacing);
+        theme.metrics.meterHeight = m.intValue("meter_height", theme.metrics.meterHeight);
+        theme.metrics.chartHeight = m.intValue("chart_height", theme.metrics.chartHeight);
+        theme.metrics.chartGridLines =
+            m.intValue("chart_grid_lines", theme.metrics.chartGridLines);
+        theme.metrics.chartGridWidth =
+            m.intValue("chart_grid_width", theme.metrics.chartGridWidth);
+        theme.metrics.iconWidth = m.intValue("icon_width", theme.metrics.iconWidth);
+        theme.metrics.panelBorder = m.intValue("panel_border", theme.metrics.panelBorder);
+    }
+
+    if (const toml::table *graph = r.section("graph")) {
+        Reader g(*graph, diagnostics, "graph", strict);
+        theme.graph.gridColor = g.string("grid_color", theme.graph.gridColor);
+        theme.graph.gridOpacity = g.number("grid_opacity", theme.graph.gridOpacity);
+        theme.graph.lineWidth = g.intValue("line_width", theme.graph.lineWidth);
+        theme.graph.fillOpacity = g.number("fill_opacity", theme.graph.fillOpacity);
+    }
+
+    if (const toml::table *meter = r.section("meter")) {
+        Reader m(*meter, diagnostics, "meter", strict);
+        theme.meter.style =
+            m.enumeration("style", theme.meter.style, meterStyleFromToml);
+        theme.meter.track = m.string("track", theme.meter.track);
+        theme.meter.trackOpacity =
+            m.number("track_opacity", theme.meter.trackOpacity);
+        theme.meter.indicator = m.string("indicator", theme.meter.indicator);
+    }
+
     if (const toml::array *items = r.array("sensors")) {
         std::vector<TempSensor> sensors;
         std::size_t index = 0;
@@ -319,6 +370,39 @@ toml::table toToml(const Theme &theme) {
     table.insert("led_on", theme.ledOn);
     table.insert("graph_background", theme.graphBackground);
     table.insert("graph_background_opacity", theme.graphBackgroundOpacity);
+
+    // Emit the new sections only when they differ from their defaults, so an
+    // existing flat theme keeps the same readable serialization.
+    if (!(theme.metrics == ThemeMetrics{})) {
+        toml::table metrics;
+        metrics.insert("panel_padding", theme.metrics.panelPadding);
+        metrics.insert("panel_spacing", theme.metrics.panelSpacing);
+        metrics.insert("row_spacing", theme.metrics.rowSpacing);
+        metrics.insert("meter_height", theme.metrics.meterHeight);
+        metrics.insert("chart_height", theme.metrics.chartHeight);
+        metrics.insert("chart_grid_lines", theme.metrics.chartGridLines);
+        metrics.insert("chart_grid_width", theme.metrics.chartGridWidth);
+        metrics.insert("icon_width", theme.metrics.iconWidth);
+        metrics.insert("panel_border", theme.metrics.panelBorder);
+        table.insert("metrics", std::move(metrics));
+    }
+    if (!(theme.graph == ThemeGraph{})) {
+        toml::table graph;
+        graph.insert("grid_color", theme.graph.gridColor);
+        graph.insert("grid_opacity", theme.graph.gridOpacity);
+        graph.insert("line_width", theme.graph.lineWidth);
+        graph.insert("fill_opacity", theme.graph.fillOpacity);
+        table.insert("graph", std::move(graph));
+    }
+    if (!(theme.meter == ThemeMeter{})) {
+        toml::table meter;
+        meter.insert("style", std::string(meterStyleToToml(theme.meter.style)));
+        meter.insert("track", theme.meter.track);
+        meter.insert("track_opacity", theme.meter.trackOpacity);
+        meter.insert("indicator", theme.meter.indicator);
+        table.insert("meter", std::move(meter));
+    }
+
     if (theme.sensors) {
         toml::array sensors;
         for (const TempSensor &sensor : *theme.sensors)

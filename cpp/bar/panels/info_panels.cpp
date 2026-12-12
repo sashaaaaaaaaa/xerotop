@@ -19,6 +19,10 @@ namespace {
 constexpr int iconWidth = 24;
 constexpr int narrowPanelWidth = 124;
 
+int iconWidthFor(const Theme &theme) {
+    return theme.metrics.iconWidth > 0 ? theme.metrics.iconWidth : iconWidth;
+}
+
 /// A plain row that runs a command on left-click.
 class ClickRow : public QWidget {
 public:
@@ -36,7 +40,7 @@ protected:
 };
 
 std::optional<Panel> buildMail(const PanelConfig &, const PanelContext &context) {
-    QWidget *root = panelBox();
+    QWidget *root = panelBox(context.theme.metrics);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
 
     auto *row = new ClickRow;
@@ -45,7 +49,7 @@ std::optional<Panel> buildMail(const PanelConfig &, const PanelContext &context)
     rowLayout->setSpacing(6);
 
     auto *icon = panelLabel(QStringLiteral("\uF003"), "mail-icon");
-    icon->setFixedWidth(iconWidth);
+    icon->setFixedWidth(iconWidthFor(context.theme));
     icon->setAlignment(Qt::AlignCenter);
     auto *count = panelLabel(QStringLiteral("--"), "value");
     count->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -88,10 +92,11 @@ std::optional<Panel> buildMail(const PanelConfig &, const PanelContext &context)
     panel.widget = root;
     panel.interval = 3600.0; // the mail thread drives updates
     panel.update = [] {};
-    panel.relayout = [root, horizontal = context.horizontal, icon] {
+    panel.relayout = [root, horizontal = context.horizontal, icon, theme = &context.theme] {
         const bool narrow =
             !horizontal && root->width() > 0 && root->width() < narrowPanelWidth;
-        icon->setFixedWidth(narrow ? 18 : iconWidth);
+        const int wide = iconWidthFor(*theme);
+        icon->setFixedWidth(narrow ? std::min(18, wide) : wide);
     };
     panel.mailConfigChanged = [sampler, liveConfig] {
         sampler->setRequest(
@@ -101,7 +106,7 @@ std::optional<Panel> buildMail(const PanelConfig &, const PanelContext &context)
 }
 
 std::optional<Panel> buildWeather(const PanelConfig &, const PanelContext &context) {
-    QWidget *root = panelBox();
+    QWidget *root = panelBox(context.theme.metrics);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
 
     auto *row = new QWidget;
@@ -110,7 +115,7 @@ std::optional<Panel> buildWeather(const PanelConfig &, const PanelContext &conte
     rowLayout->setSpacing(6);
 
     auto *icon = panelLabel(QStringLiteral("\uE30D"), "weather-icon");
-    icon->setFixedWidth(iconWidth);
+    icon->setFixedWidth(iconWidthFor(context.theme));
     icon->setAlignment(Qt::AlignCenter);
 
     auto *condition = new ElidedLabel;
@@ -188,10 +193,11 @@ std::optional<Panel> buildWeather(const PanelConfig &, const PanelContext &conte
     panel.interval = 3600.0; // the fetch timer drives updates
     panel.update = [] {};
     panel.relayout = [root, horizontal = context.horizontal, icon, condition, humidityBox,
-                      showCondition] {
+                      showCondition, theme = &context.theme] {
         const bool narrow =
             !horizontal && root->width() > 0 && root->width() < narrowPanelWidth;
-        icon->setFixedWidth(narrow ? 18 : iconWidth);
+        const int wide = iconWidthFor(*theme);
+        icon->setFixedWidth(narrow ? std::min(18, wide) : wide);
         // At 100 px thickness the icon + temperature + humidity cannot share a
         // row. Keep the icon and temperature; the condition/humidity are in the
         // tooltip and return when the bar widens.
