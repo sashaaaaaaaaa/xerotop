@@ -1,7 +1,9 @@
 # xerotop-qt — working notes
 
 A gkrellm-style, battery-conscious Wayland (wlroots/layer-shell) system-monitor
-bar in C++ + Qt6. Meters, taskbar, tray and preferences live in one process.
+bar in C++ + Qt6. Fork of [xerotop](https://github.com/LXXero/xerotop), which it
+reimplements in C++/Qt6 while keeping the config and theme schema. Meters,
+taskbar, tray and preferences live in one process.
 Preferences (`xerotop-qt --prefs`, or the bar's context menu) are in-process Qt6
 Widgets and apply edits live through `BarController` — there is no D-Bus control
 interface. GPL-3.0-or-later.

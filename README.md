@@ -3,19 +3,20 @@
 <img src="www/screenshot.png" align="right" width="190" alt="xerotop-qt bar: clock, CPU/MEM/GPU/DISK/NET graphs, sensors, uptime + load, weather, keyboard LEDs, volume/brightness, top processes, taskbar and tray">
 
 A **gkrellm-style, battery-conscious system monitor** for Wayland (wlroots /
-layer-shell), in C++ + Qt6. A vertical (or horizontal) stack of live meters —
-CPU (overall + per-core), memory, GPU, disk, network, temps/fans, battery,
-volume, brightness, a top process list, uptime, keyboard LEDs, weather, and
-maildir counts — plus a real **taskbar** and **system tray with cascading
+layer-shell), in C++ + Qt6. It is a fork of
+[xerotop](https://github.com/LXXero/xerotop) — the original Rust + GTK4
+implementation — rewritten as one process. A vertical (or horizontal) stack of
+live meters — CPU (overall + per-core), memory, GPU, disk, network, temps/fans,
+battery, volume, brightness, a top process list, uptime, keyboard LEDs, weather,
+and maildir counts — plus a real **taskbar** and **system tray with cascading
 menus**, all in **one process** with **zero polling subprocesses**. The bar and
 its Qt6 Widgets preferences window share that process: `xerotop-qt --prefs` (or
 the bar's context menu) opens the settings dialog, which applies edits live
 in-process.
 
-It's the successor to an [ewwii](https://github.com/Ewwii-sh/ewwii)-based bar
-that spawned ~600 shell processes per second to poll metrics, and to the
-original Rust + GTK4 `xerotop`. xerotop-qt reads `/proc`, `/sys`, ALSA and
-statvfs natively and redraws only on new data.
+It's also the successor to an [ewwii](https://github.com/Ewwii-sh/ewwii)-based
+bar that spawned ~600 shell processes per second to poll metrics. xerotop-qt
+reads `/proc`, `/sys`, ALSA and statvfs natively and redraws only on new data.
 
 ## Design principles
 
@@ -195,11 +196,13 @@ show_label = true                   # false = drop the "CPU" header row
 | `cpp/prefs/` | Qt6 Widgets preferences app (General / Theme / Layout / Panels) using the bar's `BarController` in-process |
 | `cpp/app/` | `main.cpp` bootstrap, `--prefs` activation and the single-instance socket |
 
-## Renamed from xerotop
+## Fork of xerotop
 
-The project moved from Rust + GTK4 to C++ + Qt6 and now ships one binary named
-`xerotop-qt`. There are no compatibility `xerotop` / `xerotop-prefs` commands or
-desktop entries; the old config tree is imported once into
+xerotop-qt is a fork of [xerotop](https://github.com/LXXero/xerotop), the
+original Rust + GTK4 bar. This fork replaces the implementation with C++ + Qt6
+and ships one binary named `xerotop-qt`, keeping the existing config and theme
+schema. There are no compatibility `xerotop` / `xerotop-prefs` commands or
+desktop entries; an existing `~/.config/xerotop/` tree is imported once into
 `~/.config/xerotop-qt/`.
 
 ## License

@@ -3,9 +3,9 @@ pkgname=xerotop-qt-git
 _pkgname=xerotop
 pkgver=0.1.0.r0.g0000000
 pkgrel=1
-pkgdesc="Battery-conscious gkrellm-style Wayland system monitor bar in C++/Qt6"
+pkgdesc="Battery-conscious gkrellm-style Wayland monitor bar (C++/Qt6 fork of xerotop)"
 arch=('x86_64')
-url="https://github.com/LXXero/xerotop"
+url="https://github.com/sashaaaaaaaaa/xerotop"
 license=('GPL-3.0-or-later')
 depends=('layer-shell-qt' 'qt6-base' 'ttf-firacode-nerd' 'alsa-lib' 'wayland' 'libxcb')
 makedepends=('git' 'cmake' 'pkgconf')
@@ -16,7 +16,7 @@ replaces=('xerotop-git')
 # The stripped release binary has no debug symbols, so skip the empty split
 # package.
 options=('!debug')
-source=("git+https://github.com/LXXero/xerotop.git")
+source=("git+https://github.com/sashaaaaaaaaa/xerotop.git")
 sha256sums=('SKIP')
 
 pkgver() {

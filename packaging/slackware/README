@@ -1,4 +1,5 @@
-xerotop-qt is a gkrellm-style, battery-conscious Wayland system monitor bar.
+xerotop-qt is a gkrellm-style, battery-conscious Wayland system monitor bar,
+and a C++/Qt6 fork of the original Rust + GTK4 xerotop.
 
 The package contains a single `xerotop-qt` binary. The bar and the Qt6
 preferences window run in one process: `xerotop-qt --prefs` (or the bar's
