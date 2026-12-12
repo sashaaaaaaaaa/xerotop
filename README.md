@@ -59,7 +59,9 @@ Working:
   off-thread, hides where there's no maildir, click runs a configured command
 - **header**: a styled clock + date with **4 configurable icon slots** (left/right
   of both the time and date), each a custom glyph + command + color (`@menu`
-  opens the power menu)
+  opens the power menu). At narrow thicknesses (down to ~100 px) the header
+  switches to a two-row layout, moves power/lock into a right-side gutter and
+  shrinks the clock only as needed, so a thin bar stays readable.
 - **tasks** (`tasks`): open windows via wlr-foreign-toplevel — app icons, focus
   highlight, minimized = grayed/italic, left-click activate, right-click minimize.
   Two layouts: icon+title rows, or an `icons_only` dock-style grid (titles on
@@ -79,17 +81,21 @@ Working:
 - **themes** — colors + font tiers (small/normal/large) are data, not baked CSS.
   The built-in `default` reproduces the dark look. A theme can also carry
   `[metrics]`, `[graph]` and `[meter]` tables for spacing, chart grid/line
-  style, and glossy/flat/krell level meters. The Theme tab has two save
-  buttons: **Save theme** (palette + fonts) and **Save + panel colors** (also
-  bundles the current sensor colors + header buttons); both write
-  `~/.config/xerotop-qt/themes/<name>.toml`. Loading a theme that carries panel
-  colors applies them, so a theme can capture a full look, not just the palette.
-  A theme may instead be a directory pack (`themes/<name>/theme.toml` plus
-  `assets/`) with image surfaces for the bar, panels, charts and meter
-  track/indicator; packs resolve from the config dir and the XDG data dirs, and
-  the Theme tab shows them read-only for artwork. **Import krellix theme…** copies
-  a krellix directory (`theme.json` plus referenced artwork) into a native pack;
-  the import is one-way and reports any krellix features it could not map.
+  style, and glossy/flat/krell level meters. The Theme tab edits all of it live:
+  fonts, palette, panel padding/spacing, meter and chart height, grid
+  colour/lines/width, icon width, panel border, and meter style, track and
+  indicator colours. It has two save buttons: **Save theme** (palette + fonts)
+  and **Save + panel colors** (also bundles the current sensor colors + header
+  buttons); both write `~/.config/xerotop-qt/themes/<name>.toml`. Loading a
+  theme that carries panel colors applies them, so a theme can capture a full
+  look, not just the palette. A theme may instead be a directory pack
+  (`themes/<name>/theme.toml` plus `assets/`) with image surfaces for the bar,
+  panels, charts and meter track/indicator; packs resolve from the config dir
+  and the XDG data dirs, and the Theme tab shows them read-only for artwork.
+  **Import krellix theme…** copies a krellix directory (`theme.json` plus
+  referenced artwork) into a native pack; the import is one-way and reports any
+  krellix features it could not map. Full schema and resolution order:
+  [`docs/themes.md`](docs/themes.md).
 
 Planned (see `TODO.md`): MPRIS now-playing / network-info panels,
 occlusion-aware pausing, multiple bars, horizontal polish.

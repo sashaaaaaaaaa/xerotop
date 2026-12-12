@@ -16,7 +16,11 @@ what's *not* built yet.
 - **Multiple bars** — more than one bar at once.
 - **Occlusion-aware pausing** — stop updating when the bar is covered/offscreen.
 - **More themes** — `breeze`, `breeze-light`, `gkrellm` and `nyz` ship embedded;
-  keep adding palette/font presets.
+  keep adding palette/font presets, and native packs (metrics + surfaces +
+  krell sprites) where artwork helps.
+- **Theme authoring** — an asset picker/editor for pack surfaces, per-panel
+  surfaces (`surfaces.panel_cpu`, …) and live artwork reload; v1 has one generic
+  panel surface and caches images until a restart.
 
 ## Docs / site
 

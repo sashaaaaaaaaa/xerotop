@@ -33,6 +33,9 @@ interface. GPL-3.0-or-later.
   binary at configure time (`EMBEDDED_THEME_NAMES` in `CMakeLists.txt`).
 - `assets/` — `cc.xeron.xerotop-qt.desktop`, `cc.xeron.xerotop-qt-prefs.desktop`
   and the icon, all using the `xerotop-qt` ids.
+- `docs/themes.md` — theme author reference: preset vs pack, discovery order,
+  the full schema and defaults, surfaces/krell frames, the krellix importer and
+  its limits (and that gkrellm themes are not parsed).
 
 ## Build / run
 
@@ -192,6 +195,14 @@ in the prefs picker without a config-dir copy. Embedded presets are flat palette
 artwork lives in user/system packs. Saving a pack in prefs writes its
 `theme.toml` in place, and "Save as" copies referenced assets into the new pack
 (or fails with a status message rather than writing missing paths).
+
+The Theme tab edits the active theme document live: font family/sizes, palette
+swatches, appearance metrics (padding/spacing, meter/chart height, grid
+lines/width, icon width, panel border), chart grid colour/opacity/line width/
+fill opacity, and meter style/track/indicator. Each control writes through
+`themeDoc()` and `themeEdited()` (which marks `theme` dirty), so an edit applies
+through the normal `BarController` path; metric/surface-only changes use
+`restyle()` and keep graph history. Pack artwork itself stays read-only.
 
 ### Importing krellix themes
 
