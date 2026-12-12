@@ -828,6 +828,10 @@ std::optional<Panel> buildSensors(const PanelConfig &config, const PanelContext 
             rowLayout->addWidget(entry.bar, 1);
         }
 
+        // GTK order: label, bar, value, trend graph. Keep the reading between
+        // the level bar and the graph instead of pinning it to the far right.
+        rowLayout->addWidget(value, kind == SensorRowKind::Voltage ? 1 : 0);
+
         if (kind != SensorRowKind::Fan && config.graph) {
             const int height =
                 config.graphHeight && *config.graphHeight > 0 ? *config.graphHeight : miniHeight;
@@ -842,8 +846,6 @@ std::optional<Panel> buildSensors(const PanelConfig &config, const PanelContext 
             entry.graph->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
             rowLayout->addWidget(entry.graph, 0);
         }
-
-        rowLayout->addWidget(value, kind == SensorRowKind::Voltage ? 1 : 0);
 
         layout->addWidget(row);
         rows.push_back(entry);

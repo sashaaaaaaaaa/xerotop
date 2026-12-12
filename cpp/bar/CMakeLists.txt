@@ -107,4 +107,11 @@ if(XEROTOP_BUILD_TESTS)
     add_test(NAME xerotop_header_tests COMMAND xerotop_header_tests)
     set_tests_properties(xerotop_header_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    add_executable(xerotop_sensor_tests tests/test_sensor_panel.cpp)
+    target_link_libraries(xerotop_sensor_tests PRIVATE xerotop_bar Qt6::Widgets)
+    target_compile_options(xerotop_sensor_tests PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME xerotop_sensor_tests COMMAND xerotop_sensor_tests)
+    set_tests_properties(xerotop_sensor_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
