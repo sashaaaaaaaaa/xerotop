@@ -2,12 +2,14 @@
 
 #include <QColorDialog>
 #include <QComboBox>
+#include <QFileDialog>
 #include <QFont>
 #include <QFontDialog>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -22,6 +24,7 @@
 #include "slider_row.h"
 #include "bridge.h"
 #include "prefs_window.h"
+#include "theme_import.h"
 #include "widgets.h"
 
 namespace xerotop {
@@ -152,6 +155,12 @@ ThemePage::ThemePage(PrefsWindow *window, QWidget *parent) : PrefsPage(window, p
     saveLayout->addWidget(savePanelsButton);
     form->addRow(tr("Save as"), saveRow);
 
+    auto *importButton = new QPushButton(tr("Import krellix theme…"));
+    importButton->setToolTip(
+        tr("Copy a krellix theme directory (theme.json plus its artwork) into\n"
+           "~/.config/xerotop-qt/themes as a native pack"));
+    form->addRow(tr("Import"), importButton);
+
     auto *scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -193,6 +202,7 @@ ThemePage::ThemePage(PrefsWindow *window, QWidget *parent) : PrefsPage(window, p
     });
     connect(saveButton, &QPushButton::clicked, this, [this] { saveTheme(false); });
     connect(savePanelsButton, &QPushButton::clicked, this, [this] { saveTheme(true); });
+    connect(importButton, &QPushButton::clicked, this, &ThemePage::importKrellix);
 
     connect(m_window, &PrefsWindow::reloadRequested, this, [this] { reload(); });
     connect(m_window, &PrefsWindow::barKeysChanged, this, [this] { reload(); });
@@ -302,6 +312,44 @@ void ThemePage::saveTheme(bool withPanels) {
     // bar share the bundle it may now carry.
     m_window->selectTheme(name);
     m_window->setStatus(tr("Theme saved to %1").arg(qs(qs(result.path))));
+    reload();
+}
+
+void ThemePage::importKrellix() {
+    const QString source = QFileDialog::getExistingDirectory(
+        this, tr("Import krellix theme"), qs(krellixThemeRoot()),
+        QFileDialog::ShowDirsOnly);
+    if (source.isEmpty())
+        return;
+
+    ThemeImportResult result = importKrellixTheme(source.toStdString());
+    if (result.nameTaken) {
+        bool ok = false;
+        const QString fallback = qs(result.name) + QStringLiteral("-import");
+        const QString name = QInputDialog::getText(
+            this, tr("Import krellix theme"),
+            tr("A theme named \"%1\" already exists. Choose another name:").arg(qs(result.name)),
+            QLineEdit::Normal, fallback, &ok);
+        if (!ok)
+            return;
+        const QString trimmed = name.trimmed();
+        if (trimmed.isEmpty()) {
+            m_window->setStatus(tr("Import cancelled: the theme name is empty"));
+            return;
+        }
+        result = importKrellixTheme(source.toStdString(), trimmed.toStdString());
+    }
+    if (!result.ok) {
+        m_window->setStatus(tr("Import failed: %1").arg(qs(result.error)));
+        return;
+    }
+
+    // Make the imported pack active so the bar shows the result immediately.
+    m_window->selectTheme(qs(result.name));
+    QString status = tr("Imported krellix theme as \"%1\"").arg(qs(result.name));
+    if (!result.notes.empty())
+        status += tr(" (not imported: %1)").arg(qs(result.notes));
+    m_window->setStatus(status);
     reload();
 }
 

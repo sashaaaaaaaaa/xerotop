@@ -193,6 +193,22 @@ artwork lives in user/system packs. Saving a pack in prefs writes its
 `theme.toml` in place, and "Save as" copies referenced assets into the new pack
 (or fails with a status message rather than writing missing paths).
 
+### Importing krellix themes
+
+The Theme tab's **Import krellix theme…** button is a one-way, read-only source
+import (`cpp/prefs/theme_import.{h,cpp}`): it reads a krellix directory's
+`theme.json` (≤ 256 KiB) plus the artwork it references, maps the supported
+subset to a native pack under `themes/<name>/`, and copies only referenced
+assets. It is not a krellix runtime and does not promise pixel-identical
+results. `colors`, `fonts`, flat `images` (`panel_bg`, `chart_bg`,
+`krell_track`, `krell` with frames), `surfaces.panel_bg`/`chart_bg` and
+`metrics` are mapped; gradient colours are approximated by the middle stop.
+Panel-specific surfaces/overlays, frame strips, panel icons, text shadows,
+network-only krell colours and `animation.json` are reported in the status line
+as not imported. Asset paths must canonicalize inside the source directory;
+collisions ask for another name, and a failed import removes the partial pack.
+There is no gkrellm importer.
+
 ## Packaging
 
 - `packaging/aur/PKGBUILD` (`xerotop-qt-git`) builds from git and installs via

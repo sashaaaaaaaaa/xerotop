@@ -24,7 +24,9 @@ add_library(xerotop_prefs STATIC
     pages/panels.cpp
     pages/panels.h
     pages/theme.cpp
-    pages/theme.h)
+    pages/theme.h
+    theme_import.cpp
+    theme_import.h)
 
 set_target_properties(xerotop_prefs PROPERTIES AUTOMOC ON AUTOUIC ON AUTORCC ON)
 

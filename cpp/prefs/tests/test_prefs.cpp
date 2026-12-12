@@ -15,6 +15,7 @@
 #include "config.h"
 #include "prefs_window.h"
 #include "theme.h"
+#include "theme_import.h"
 
 namespace {
 
@@ -178,6 +179,172 @@ int main(int argc, char **argv) {
         CHECK(!refused.ok);
         CHECK(!std::filesystem::exists(themesDir() / "linkcopy" / "assets" / "panel.png"));
     }
+
+    // ---- krellix import ---------------------------------------------------
+    const std::filesystem::path krellixRoot = root / "krellix" / "themes";
+    const std::filesystem::path sourceTheme = krellixRoot / "Krellix Sample";
+    std::filesystem::create_directories(sourceTheme / "assets", error);
+    for (const char *asset : {"panel.png", "chart.png", "track.png", "krell.png", "cpu.png"}) {
+        std::ofstream out(sourceTheme / "assets" / asset, std::ios::binary | std::ios::trunc);
+        out << "asset " << asset;
+    }
+    {
+        std::ofstream out(sourceTheme / "theme.json", std::ios::trunc);
+        out << R"json({
+  "name": "Krellix Sample",
+  "colors": {
+    "panel_bg": {
+      "gradient": "linear",
+      "stops": [[0.0, "#000000"], [0.5, "#112233"], [1.0, "#ffffff"]]
+    },
+    "chart_bg": "#0a0a0a",
+    "chart_grid": "#334455",
+    "text_primary": "#eeeeee",
+    "text_secondary": "#999999",
+    "krell_track": "#222222",
+    "krell_indicator": "#ff0000",
+    "chart_line_cpu": "#00ff00",
+    "net_krell_track": "#123456"
+  },
+  "fonts": {
+    "label": {"family": "Inter", "size": 9},
+    "value": {"family": "Inter", "size": 10},
+    "time": {"family": "Inter", "size": 12}
+  },
+  "metrics": {
+    "panel_padding": 6,
+    "panel_border": 2,
+    "krell_height": 10,
+    "chart_height": 48,
+    "chart_grid_lines": 3,
+    "chart_grid_width": 2,
+    "panel_icon_size": 16
+  },
+  "images": {
+    "krell_track": "assets/track.png",
+    "krell": {"image": "assets/krell.png", "frames": 4}
+  },
+  "surfaces": {
+    "panel_bg": {"image": "assets/panel.png", "slice": 6},
+    "chart_bg": {"image": "assets/chart.png"},
+    "panel_bg_cpu": {"image": "assets/cpu.png"}
+  },
+  "text_styles": {
+    "text_primary": {"color": "#ffffff", "shadow": {"x": 1, "y": 1, "color": "#00000000"}}
+  }
+})json";
+    }
+
+    CHECK_EQ(krellixThemeRoot(), krellixRoot.string());
+    CHECK_EQ(importedThemeName(sourceTheme.string()), std::string("krellix-sample"));
+    CHECK_EQ(importedThemeName("/tmp/default"), std::string("krellix-theme"));
+    CHECK_EQ(importedThemeName(std::string()), std::string("krellix-theme"));
+
+    const ThemeImportResult imported = importKrellixTheme(sourceTheme.string());
+    CHECK(imported.ok);
+    CHECK_EQ(imported.name, std::string("krellix-sample"));
+    CHECK(imported.notes.find("network krell colours") != std::string::npos);
+    CHECK(imported.notes.find("extra surfaces") != std::string::npos);
+    CHECK(imported.notes.find("text shadows") != std::string::npos);
+    CHECK(imported.notes.find("gradient colours approximated") != std::string::npos);
+
+    const std::filesystem::path importedPack = themesDir() / "krellix-sample";
+    CHECK(std::filesystem::exists(importedPack / "theme.toml"));
+    CHECK(std::filesystem::exists(importedPack / "assets" / "panel.png"));
+    CHECK(std::filesystem::exists(importedPack / "assets" / "chart.png"));
+    CHECK(std::filesystem::exists(importedPack / "assets" / "track.png"));
+    CHECK(std::filesystem::exists(importedPack / "assets" / "krell.png"));
+    // A panel-specific surface has no mapping and its artwork is not copied.
+    CHECK(!std::filesystem::exists(importedPack / "assets" / "cpu.png"));
+
+    const Theme importedTheme = resolveTheme("krellix-sample");
+    CHECK_EQ(importedTheme.background, std::string("#112233"));
+    CHECK_EQ(importedTheme.foreground, std::string("#eeeeee"));
+    CHECK_EQ(importedTheme.label, std::string("#999999"));
+    CHECK_EQ(importedTheme.graphBackground, std::string("#0a0a0a"));
+    CHECK(importedTheme.graphBackgroundOpacity == 1.0);
+    CHECK_EQ(importedTheme.graph.gridColor, std::string("#334455"));
+    CHECK_EQ(importedTheme.meter.track, std::string("#222222"));
+    CHECK_EQ(importedTheme.meter.indicator, std::string("#ff0000"));
+    CHECK_EQ(importedTheme.green, std::string("#00ff00"));
+    CHECK_EQ(importedTheme.fontFamily, std::string("Inter"));
+    CHECK_EQ(importedTheme.fontSmall, 12);
+    CHECK_EQ(importedTheme.fontNormal, 13);
+    CHECK_EQ(importedTheme.fontLarge, 16);
+    CHECK_EQ(importedTheme.metrics.panelPadding, 6);
+    CHECK_EQ(importedTheme.metrics.panelBorder, 2);
+    CHECK_EQ(importedTheme.metrics.chartHeight, 48);
+    CHECK_EQ(importedTheme.metrics.chartGridLines, 3);
+    CHECK_EQ(importedTheme.metrics.chartGridWidth, 2);
+    CHECK_EQ(importedTheme.metrics.iconWidth, 16);
+    CHECK_EQ(importedTheme.metrics.meterHeight, 10);
+    CHECK(importedTheme.surfaces.panel.has_value());
+    if (importedTheme.surfaces.panel) {
+        CHECK_EQ(importedTheme.surfaces.panel->mode, SurfaceMode::NineSlice);
+        CHECK_EQ(importedTheme.surfaces.panel->slice, 6);
+    }
+    CHECK(importedTheme.surfaces.chart.has_value());
+    if (importedTheme.surfaces.chart)
+        CHECK_EQ(importedTheme.surfaces.chart->mode, SurfaceMode::Stretch);
+    CHECK(importedTheme.surfaces.meterTrack.has_value());
+    if (importedTheme.surfaces.meterTrack)
+        CHECK_EQ(importedTheme.surfaces.meterTrack->mode, SurfaceMode::Tile);
+    CHECK(importedTheme.surfaces.meterIndicator.has_value());
+    if (importedTheme.surfaces.meterIndicator) {
+        CHECK_EQ(importedTheme.surfaces.meterIndicator->mode, SurfaceMode::Stretch);
+        CHECK_EQ(importedTheme.surfaces.meterIndicator->frames, 4);
+    }
+
+    // A collision asks for another name instead of overwriting.
+    const ThemeImportResult collision = importKrellixTheme(sourceTheme.string());
+    CHECK(!collision.ok);
+    CHECK(collision.nameTaken);
+    const ThemeImportResult retried =
+        importKrellixTheme(sourceTheme.string(), std::string("krellix-copy"));
+    CHECK(retried.ok);
+    CHECK_EQ(retried.name, std::string("krellix-copy"));
+    CHECK(std::filesystem::exists(themesDir() / "krellix-copy" / "theme.toml"));
+
+    CHECK(!importKrellixTheme(sourceTheme.string(), std::string("bad/name")).ok);
+
+    // Paths that escape the theme, missing artwork and invalid JSON all fail
+    // closed, and a failed import leaves no half-written pack behind.
+    const auto writeBadTheme = [&](const std::string &name, const std::string &json) {
+        const std::filesystem::path dir = krellixRoot / name;
+        std::filesystem::create_directories(dir, error);
+        std::ofstream out(dir / "theme.json", std::ios::trunc);
+        out << json;
+        return dir;
+    };
+
+    const auto unsafe = writeBadTheme(
+        "unsafe-path", R"json({"images":{"panel_bg":"../escape.png"}})json");
+    const ThemeImportResult unsafeResult = importKrellixTheme(unsafe.string());
+    CHECK(!unsafeResult.ok);
+    CHECK(unsafeResult.error.find("unsafe") != std::string::npos);
+    CHECK(!std::filesystem::exists(themesDir() / "unsafe-path"));
+
+    const auto missing = writeBadTheme(
+        "missing-asset", R"json({"images":{"panel_bg":"assets/nope.png"}})json");
+    const ThemeImportResult missingResult = importKrellixTheme(missing.string());
+    CHECK(!missingResult.ok);
+    CHECK(missingResult.error.find("missing") != std::string::npos);
+
+    const auto broken = writeBadTheme("broken-json", "{");
+    const ThemeImportResult brokenResult = importKrellixTheme(broken.string());
+    CHECK(!brokenResult.ok);
+    CHECK(brokenResult.error.find("JSON") != std::string::npos);
+
+    const auto empty = writeBadTheme("empty-json", "");
+    const ThemeImportResult emptyResult = importKrellixTheme(empty.string());
+    CHECK(!emptyResult.ok);
+    CHECK(emptyResult.error.find("empty") != std::string::npos);
+
+    const std::filesystem::path noJson = krellixRoot / "no-json";
+    std::filesystem::create_directories(noJson, error);
+    const ThemeImportResult noJsonResult = importKrellixTheme(noJson.string());
+    CHECK(!noJsonResult.ok);
+    CHECK(noJsonResult.error.find("theme.json") != std::string::npos);
 
     std::filesystem::remove_all(root, error);
 

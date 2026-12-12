@@ -31,6 +31,7 @@ private:
     void refreshNames();
     void chooseFont();
     void saveTheme(bool withPanels);
+    void importKrellix();
 
     QComboBox *m_selector = nullptr;
     QLabel *m_font = nullptr;

@@ -87,7 +87,9 @@ Working:
   A theme may instead be a directory pack (`themes/<name>/theme.toml` plus
   `assets/`) with image surfaces for the bar, panels, charts and meter
   track/indicator; packs resolve from the config dir and the XDG data dirs, and
-  the Theme tab shows them read-only for artwork.
+  the Theme tab shows them read-only for artwork. **Import krellix theme…** copies
+  a krellix directory (`theme.json` plus referenced artwork) into a native pack;
+  the import is one-way and reports any krellix features it could not map.
 
 Planned (see `TODO.md`): MPRIS now-playing / network-info panels,
 occlusion-aware pausing, multiple bars, horizontal polish.
