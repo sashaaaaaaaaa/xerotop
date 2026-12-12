@@ -1,15 +1,10 @@
-/target
-
 packaging/*/src/
 packaging/*/pkg/
 packaging/*/*.pkg.tar.*
-packaging/*/xerotop/
+packaging/*/xerotop-qt/
 
 # Local planning notes
 /PLAN.md
 
-# Qt prefs build tree
-/qt-prefs/build/
-
-# Top-level CMake build tree (xerotop-qt)
+# CMake build trees
 /build/
