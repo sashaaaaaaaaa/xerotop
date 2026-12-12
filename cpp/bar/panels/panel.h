@@ -22,6 +22,10 @@ struct Panel {
     std::function<void()> update;
     /// Toggle per-frame graph scrolling in place (AC<->battery transitions).
     std::function<void(bool)> setSmooth;
+    /// Re-measure width-dependent rows after a font/theme or bar-thickness edit.
+    /// Called from the light apply tiers so width-aware panels adapt without a
+    /// rebuild (which would drop graph history). Must be idempotent.
+    std::function<void()> relayout;
     /// Re-read the live mail config after a `mail`-tier change (no rebuild).
     std::function<void()> mailConfigChanged;
 };

@@ -59,6 +59,8 @@ private:
     /// Tighten the gap between panels when the bar is too short for their
     /// natural size, so Qt does not squeeze (and clip) the panel contents.
     void updatePanelSpacing();
+    /// Re-measure width-dependent panel rows (sensors, meters, elided text).
+    void refreshPanelLayouts();
     /// Apply the shell geometry. Returns true when the geometry changed.
     bool configureShell();
     QScreen *targetScreen() const;

@@ -17,6 +17,7 @@ namespace xerotop {
 namespace {
 
 constexpr int iconWidth = 24;
+constexpr int narrowPanelWidth = 124;
 
 /// A plain row that runs a command on left-click.
 class ClickRow : public QWidget {
@@ -53,8 +54,9 @@ std::optional<Panel> buildMail(const PanelConfig &, const PanelContext &context)
     rowLayout->addWidget(count, 1);
     layout->addWidget(row);
 
-    row->onClick = [&context] {
-        const QString command = QString::fromStdString(context.currentConfig().mail.command);
+    const auto liveConfig = context.currentConfig;
+    row->onClick = [liveConfig] {
+        const QString command = QString::fromStdString(liveConfig().mail.command);
         if (!command.isEmpty())
             QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), command});
     };
@@ -86,9 +88,14 @@ std::optional<Panel> buildMail(const PanelConfig &, const PanelContext &context)
     panel.widget = root;
     panel.interval = 3600.0; // the mail thread drives updates
     panel.update = [] {};
-    panel.mailConfigChanged = [sampler, &context] {
+    panel.relayout = [root, horizontal = context.horizontal, icon] {
+        const bool narrow =
+            !horizontal && root->width() > 0 && root->width() < narrowPanelWidth;
+        icon->setFixedWidth(narrow ? 18 : iconWidth);
+    };
+    panel.mailConfigChanged = [sampler, liveConfig] {
         sampler->setRequest(
-            MailRequest{context.currentConfig().mail.dir, context.currentConfig().mail.intervalS});
+            MailRequest{liveConfig().mail.dir, liveConfig().mail.intervalS});
     };
     return panel;
 }
@@ -106,11 +113,13 @@ std::optional<Panel> buildWeather(const PanelConfig &, const PanelContext &conte
     icon->setFixedWidth(iconWidth);
     icon->setAlignment(Qt::AlignCenter);
 
-    auto *condition = panelLabel(QString(), "label");
+    auto *condition = new ElidedLabel;
+    condition->setProperty("role", "label");
     condition->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     condition->setMaximumWidth(
         condition->fontMetrics().horizontalAdvance(QStringLiteral("MMMMMMMMMMMM")));
-    condition->setVisible(context.config.weather.showCondition);
+    const bool showCondition = context.config.weather.showCondition;
+    condition->setVisible(showCondition);
 
     auto *thermo = panelLabel(QStringLiteral("\uF2C9"), "value");
     thermo->setStyleSheet(QStringLiteral("color:#ff7366;"));
@@ -153,7 +162,7 @@ std::optional<Panel> buildWeather(const PanelConfig &, const PanelContext &conte
             if (weather.ok) {
                 icon->setText(weather.icon);
                 icon->setStyleSheet(QStringLiteral("color:%1;").arg(weather.iconColor));
-                condition->setText(weather.cond);
+                condition->setFullText(weather.cond);
                 temp->setText(weather.temp);
                 if (weather.humidity.isEmpty()) {
                     droplet->setText(QString());
@@ -166,7 +175,7 @@ std::optional<Panel> buildWeather(const PanelConfig &, const PanelContext &conte
             } else {
                 icon->setText(QStringLiteral("\uE374"));
                 icon->setStyleSheet(QString());
-                condition->setText(QString());
+                condition->setFullText(QString());
                 droplet->setText(QString());
                 humidity->setText(QString());
                 temp->setText(QStringLiteral("--"));
@@ -178,6 +187,17 @@ std::optional<Panel> buildWeather(const PanelConfig &, const PanelContext &conte
     panel.widget = root;
     panel.interval = 3600.0; // the fetch timer drives updates
     panel.update = [] {};
+    panel.relayout = [root, horizontal = context.horizontal, icon, condition, humidityBox,
+                      showCondition] {
+        const bool narrow =
+            !horizontal && root->width() > 0 && root->width() < narrowPanelWidth;
+        icon->setFixedWidth(narrow ? 18 : iconWidth);
+        // At 100 px thickness the icon + temperature + humidity cannot share a
+        // row. Keep the icon and temperature; the condition/humidity are in the
+        // tooltip and return when the bar widens.
+        condition->setVisible(!narrow && showCondition);
+        humidityBox->setVisible(!narrow);
+    };
     return panel;
 }
 

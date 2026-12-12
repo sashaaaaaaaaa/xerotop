@@ -46,6 +46,10 @@ public:
     void setSmooth(bool on);
     bool smooth() const { return m_timer.isActive(); }
 
+    /// Number of samples currently held in the longest series (tests use this
+    /// to prove that a layout change preserved graph history).
+    std::size_t sampleCount() const;
+
 protected:
     void paintEvent(QPaintEvent *event) override;
 

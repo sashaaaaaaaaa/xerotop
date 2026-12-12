@@ -15,6 +15,30 @@
 
 namespace xerotop {
 
+/// A label that elides its stored text to the available width and keeps the
+/// full text in a tooltip. Long `top` process names and weather conditions use
+/// it so they cannot force a panel wider than the bar at 100 px thickness.
+class ElidedLabel : public QLabel {
+public:
+    explicit ElidedLabel(QWidget *parent = nullptr);
+
+    /// Set the full text; the visible text is derived from the current width.
+    void setFullText(const QString &text);
+    QString fullText() const { return m_full; }
+
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
+
+protected:
+    void resizeEvent(QResizeEvent *event) override;
+    void changeEvent(QEvent *event) override;
+
+private:
+    void updateElision();
+
+    QString m_full;
+};
+
 /// A vertical panel container with the standard 4 px horizontal padding.
 QWidget *panelBox();
 

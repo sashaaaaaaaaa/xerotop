@@ -64,6 +64,13 @@ void Graph::setSmooth(bool on) {
     }
 }
 
+std::size_t Graph::sampleCount() const {
+    std::size_t count = 0;
+    for (const Series &series : m_series)
+        count = std::max(count, series.values.size());
+    return count;
+}
+
 void Graph::push(const std::vector<double> &values) {
     const auto now = std::chrono::steady_clock::now();
     m_times.push_back(now);

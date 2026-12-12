@@ -2,10 +2,56 @@
 
 #include <algorithm>
 
+#include <QEvent>
+#include <QFontMetrics>
 #include <QHBoxLayout>
+#include <QResizeEvent>
 #include <QVBoxLayout>
 
 namespace xerotop {
+
+ElidedLabel::ElidedLabel(QWidget *parent) : QLabel(parent) {
+    setTextFormat(Qt::PlainText);
+    setWordWrap(false);
+    setMinimumWidth(0);
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+}
+
+void ElidedLabel::setFullText(const QString &text) {
+    m_full = text;
+    updateElision();
+}
+
+QSize ElidedLabel::sizeHint() const {
+    // Ask for at most a readable name; the layout is free to give less (and the
+    // label then elides) but a long process name must not widen the panel.
+    const int width = std::min(180, QFontMetrics(font()).horizontalAdvance(m_full));
+    const int height = QLabel::sizeHint().height();
+    return QSize(std::max(1, width), height);
+}
+
+QSize ElidedLabel::minimumSizeHint() const { return QSize(0, QLabel::minimumSizeHint().height()); }
+
+void ElidedLabel::resizeEvent(QResizeEvent *event) {
+    QLabel::resizeEvent(event);
+    updateElision();
+}
+
+void ElidedLabel::changeEvent(QEvent *event) {
+    QLabel::changeEvent(event);
+    // A theme/font edit changes the metrics; re-elide at the current width.
+    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange)
+        updateElision();
+}
+
+void ElidedLabel::updateElision() {
+    const int available = std::max(0, width() - contentsMargins().left() - contentsMargins().right());
+    const QString shown =
+        available > 0 ? fontMetrics().elidedText(m_full, Qt::ElideRight, available) : m_full;
+    if (shown != text())
+        QLabel::setText(shown);
+    setToolTip(m_full);
+}
 
 QWidget *panelBox() {
     auto *box = new QWidget;

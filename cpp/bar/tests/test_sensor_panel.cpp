@@ -1,17 +1,26 @@
-// Sensor panel layout tests: GTK draws each temp row as label, level bar,
-// reading, trend graph. Build the panel offscreen, so no compositor is needed.
+// Panel layout tests: GTK draws each sensor row as label, level bar, reading,
+// trend graph. At 100 px thickness the content is only ~80 px wide, so rows
+// must shrink their icons/graphs and tighten spacing instead of letting Qt
+// squeeze (and clip) the contents. Everything is built offscreen.
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include <QApplication>
 #include <QLabel>
+#include <QLayout>
+#include <QPoint>
+#include <QRect>
 #include <QString>
 #include <QWidget>
 
 #include "config.h"
 #include "panels/panel.h"
+#include "panels/panel_util.h"
 #include "style.h"
 #include "theme.h"
 #include "widgets/meter_widgets.h"
@@ -27,56 +36,253 @@ void check(bool condition, const std::string &what) {
     }
 }
 
+/// The bar adds 6 px margins on both sides of a panel.
+constexpr int barMargins = 12;
+
+struct Built {
+    xerotop::Config config;
+    xerotop::Theme theme;
+    std::optional<xerotop::Panel> panel;
+};
+
+std::unique_ptr<Built> buildPanel(const std::string &kind, int thickness) {
+    auto built = std::make_unique<Built>();
+    built->config = xerotop::defaultConfig();
+    built->config.panel.clear();
+    built->config.bar.thickness = thickness;
+    built->theme = xerotop::defaultTheme();
+
+    xerotop::PanelConfig panelConfig;
+    panelConfig.kind = kind;
+    panelConfig.graph = true;
+    panelConfig.showLabel = true;
+
+    xerotop::PanelContext context{
+        built->config, built->theme, false, true,
+        [built = built.get()]() -> const xerotop::Config & { return built->config; }, nullptr,
+        nullptr};
+    built->panel = xerotop::buildPanel(panelConfig, context);
+    return built;
+}
+
+/// Activate every layout in the tree (the widgets are never shown, so Qt does
+/// not get a chance to run them through the event loop).
+void activateLayouts(QWidget *widget) {
+    widget->ensurePolished();
+    if (QLayout *layout = widget->layout()) {
+        // The test has no event loop, so LayoutRequest events are never
+        // delivered after a resize; invalidate explicitly.
+        layout->invalidate();
+        layout->activate();
+    }
+    for (QWidget *child :
+         widget->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
+        child->ensurePolished();
+        if (child->layout()) {
+            child->layout()->invalidate();
+            child->layout()->activate();
+        }
+        activateLayouts(child);
+    }
+}
+
+/// Lay a panel out at a bar thickness and return its root widget. The caller
+/// keeps the Built owner alive (the panel reads its config/theme).
+QWidget *layoutPanel(Built &built, int thickness) {
+    if (!built.panel)
+        return nullptr;
+    built.panel->update();
+    QWidget *root = built.panel->widget;
+    root->setStyleSheet(xerotop::buildStylesheet(built.theme, built.config));
+    const int width = std::max(1, thickness - barMargins);
+    const int height = std::max(24, root->sizeHint().height());
+    root->resize(width, height);
+    activateLayouts(root);
+    // Hidden widgets do not receive resize events, so rows re-measure once the
+    // layout has given them their real width (the bar's queued relayout does
+    // this for the real, visible bar).
+    if (built.panel->relayout)
+        built.panel->relayout();
+    activateLayouts(root);
+    return root;
+}
+
+bool overlaps(const QRect &a, const QRect &b) { return a.intersects(b); }
+
+QRect rectIn(const QWidget *widget, const QWidget *root) {
+    return QRect(widget->mapTo(root, QPoint(0, 0)), widget->size());
+}
+
+std::vector<xerotop::Graph *> graphsIn(QWidget *root) {
+    std::vector<xerotop::Graph *> graphs;
+    for (xerotop::Graph *graph : root->findChildren<xerotop::Graph *>()) {
+        if (!graph->isHidden())
+            graphs.push_back(graph);
+    }
+    return graphs;
+}
+
+/// A sensor row must keep name, bar, reading and trend graph in that order with
+/// no overlap, and its map to the panel must stay inside the panel.
+void checkSensorRows(QWidget *root, int thickness, bool expectGraph, int minBarWidth) {
+    int checked = 0;
+    for (xerotop::Graph *graph : root->findChildren<xerotop::Graph *>()) {
+        QWidget *row = graph->parentWidget();
+        if (!row)
+            continue;
+        const bool graphVisible = !graph->isHidden();
+        check(graphVisible == expectGraph,
+              "graph visibility at " + std::to_string(thickness) + " px");
+
+        xerotop::BarMeter *bar = nullptr;
+        for (xerotop::BarMeter *candidate : row->findChildren<xerotop::BarMeter *>())
+            bar = candidate;
+        QLabel *name = nullptr;
+        QLabel *value = nullptr;
+        for (QLabel *candidate : row->findChildren<QLabel *>()) {
+            const QString role = candidate->property("role").toString();
+            if (role == QLatin1String("sub"))
+                name = candidate;
+            else if (role == QLatin1String("value"))
+                value = candidate;
+        }
+        if (!name || !value)
+            continue;
+
+        const QRect rowRect = rectIn(row, root);
+        check(QRect(0, 0, root->width(), root->height())
+                  .adjusted(-1, -1, 1, 1)
+                  .contains(rowRect),
+              "sensor row inside the panel at " + std::to_string(thickness) + " px");
+        check(name->x() >= 0, "sensor label is inside the row");
+        check(!overlaps(rectIn(name, row), rectIn(value, row)),
+              "sensor label and reading do not overlap at " + std::to_string(thickness) + " px");
+
+        if (bar) {
+            check(!overlaps(rectIn(name, row), rectIn(bar, row)),
+                  "sensor label and bar do not overlap at " + std::to_string(thickness) + " px");
+            check(!overlaps(rectIn(bar, row), rectIn(value, row)),
+                  "sensor bar and reading do not overlap at " + std::to_string(thickness) + " px");
+            check(bar->width() >= minBarWidth,
+                  "sensor bar keeps a usable width at " + std::to_string(thickness) + " px");
+        }
+        if (graphVisible) {
+            check(!overlaps(rectIn(value, row), rectIn(graph, row)),
+                  "sensor graph follows the reading at " + std::to_string(thickness) + " px");
+            check(graph->width() <= (thickness <= 100 ? 20 : 32),
+                  "sensor graph width at " + std::to_string(thickness) + " px");
+        }
+        ++checked;
+    }
+    check(checked > 0, "sensor rows found at " + std::to_string(thickness) + " px");
+}
+
+/// No visible part of a panel may extend past the panel root (allow 1 px for
+/// rounding).
+void checkInsideRoot(QWidget *root, const std::string &kind, int thickness) {
+    const QRect bounds = root->rect().adjusted(-1, -1, 1, 1);
+    for (QWidget *child : root->findChildren<QWidget *>()) {
+        if (child->isHidden())
+            continue;
+        const QRect rect = rectIn(child, root);
+        if (!bounds.contains(rect)) {
+            std::cerr << "  " << kind << " at " << thickness << " px: " << child->metaObject()->className()
+                      << " " << rect.x() << '+' << rect.width() << " outside " << root->width()
+                      << '\n';
+        }
+        check(bounds.contains(rect), kind + " fits the panel at " + std::to_string(thickness) +
+                                         " px");
+    }
+}
+
+void testSensors() {
+    auto wide = buildPanel("sensors", 136);
+    check(wide->panel.has_value(), "sensors panel builds");
+    if (!wide->panel)
+        return;
+    QWidget *wideRoot = layoutPanel(*wide, 136);
+    checkSensorRows(wideRoot, 136, true, 20);
+    checkInsideRoot(wideRoot, "sensors", 136);
+
+    auto narrow = buildPanel("sensors", 100);
+    QWidget *narrowRoot = layoutPanel(*narrow, 100);
+    checkSensorRows(narrowRoot, 100, true, 10);
+    checkInsideRoot(narrowRoot, "sensors", 100);
+
+    // Below ~100 px the graph is hidden first; its history must survive.
+    auto tiny = buildPanel("sensors", 60);
+    QWidget *tinyRoot = layoutPanel(*tiny, 60);
+    checkSensorRows(tinyRoot, 60, false, 8);
+
+    // Move the same panel wide -> narrow -> wide and make sure graph history is
+    // untouched by the re-layout.
+    const std::vector<xerotop::Graph *> graphs = graphsIn(wideRoot);
+    check(!graphs.empty(), "sensor graphs exist");
+    if (!graphs.empty()) {
+        for (int i = 0; i < 3; ++i)
+            graphs.front()->push({42.0});
+        const std::size_t samples = graphs.front()->sampleCount();
+        check(samples == 3, "sensor graph recorded samples");
+
+        wideRoot->resize(60 - barMargins, wideRoot->height());
+        activateLayouts(wideRoot);
+        if (wide->panel->relayout)
+            wide->panel->relayout();
+        activateLayouts(wideRoot);
+        check(graphs.front()->isHidden(), "narrowing hides the trend graph");
+        check(graphs.front()->sampleCount() == samples,
+              "hiding the graph keeps its history");
+
+        wideRoot->resize(136 - barMargins, wideRoot->height());
+        activateLayouts(wideRoot);
+        if (wide->panel->relayout)
+            wide->panel->relayout();
+        activateLayouts(wideRoot);
+        check(!graphs.front()->isHidden(), "widening shows the graph again");
+        check(graphs.front()->sampleCount() == samples,
+              "showing the graph again keeps its history");
+        checkSensorRows(wideRoot, 136, true, 20);
+    }
+}
+
+void testAllPanelsAt100() {
+    const char *kinds[] = {"cpu",    "cores",     "memory",  "gpu",   "disk",
+                           "net",    "sensors",   "top",     "uptime", "volume",
+                           "brightness", "battery", "keyboard", "mail", "weather", "wx"};
+    for (const char *kind : kinds) {
+        auto built = buildPanel(kind, 100);
+        check(built->panel.has_value(), std::string(kind) + " panel builds");
+        if (!built->panel)
+            continue;
+        QWidget *root = layoutPanel(*built, 100);
+        checkInsideRoot(root, kind, 100);
+    }
+}
+
+void testElidedLabel() {
+    xerotop::ElidedLabel label;
+    label.setProperty("role", "sub");
+    label.resize(48, 20);
+    const QString full = QStringLiteral("a-very-long-process-name-that-does-not-fit");
+    label.setFullText(full);
+    check(label.text() != full, "long label is elided");
+    check(label.text().endsWith(QChar(0x2026)), "elided label ends with an ellipsis");
+    check(label.toolTip() == full, "elided label keeps the full text in its tooltip");
+    check(label.minimumSizeHint().width() == 0, "elided label can shrink to zero width");
+
+    label.resize(480, 20);
+    label.setFullText(full);
+    check(label.text() == full, "widening restores the full label text");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
 
-    xerotop::Config config = xerotop::defaultConfig();
-    config.panel.clear();
-    xerotop::PanelConfig panelConfig;
-    panelConfig.kind = "sensors";
-    panelConfig.graph = true;
-    config.panel.push_back(panelConfig);
-
-    const xerotop::Theme theme = xerotop::defaultTheme();
-    xerotop::PanelContext context{
-        config, theme, false, true,
-        [&config]() -> const xerotop::Config & { return config; }, nullptr, nullptr};
-    auto panel = xerotop::buildPanel(panelConfig, context);
-    check(panel.has_value(), "sensors panel builds");
-    if (!panel)
-        return EXIT_FAILURE;
-
-    panel->update();
-    QWidget *root = panel->widget;
-    root->setStyleSheet(xerotop::buildStylesheet(theme, config));
-    root->show();
-    QApplication::processEvents();
-
-    int rowsChecked = 0;
-    for (xerotop::Graph *graph : root->findChildren<xerotop::Graph *>()) {
-        QWidget *row = graph->parentWidget();
-        if (!row)
-            continue;
-
-        xerotop::BarMeter *bar = nullptr;
-        for (xerotop::BarMeter *candidate : row->findChildren<xerotop::BarMeter *>())
-            bar = candidate;
-        QLabel *value = nullptr;
-        for (QLabel *candidate : row->findChildren<QLabel *>()) {
-            if (candidate->property("role").toString() == QLatin1String("value"))
-                value = candidate;
-        }
-
-        if (!bar || !value)
-            continue; // voltage rows have a reading + graph but no level bar
-        check(bar->x() < value->x(), "sensor reading follows the level bar");
-        check(value->x() + value->width() <= graph->x(),
-              "sensor trend graph follows the reading");
-        ++rowsChecked;
-    }
-    check(rowsChecked > 0, "sensor panel has a temperature row with a graph");
+    testSensors();
+    testAllPanelsAt100();
+    testElidedLabel();
 
     if (failures == 0)
         std::cout << "sensor panel tests passed\n";

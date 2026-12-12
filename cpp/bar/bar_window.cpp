@@ -13,6 +13,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
+#include <QTimer>
 #include <QWindow>
 
 #include "panels/panel.h"
@@ -140,6 +141,13 @@ void BarWindow::updatePanelSpacing() {
     m_layout->setSpacing(spacing);
 }
 
+void BarWindow::refreshPanelLayouts() {
+    for (Panel &panel : m_panels) {
+        if (panel.relayout)
+            panel.relayout();
+    }
+}
+
 void BarWindow::apply() {
     m_scheduler.stop();
     clearPanels();
@@ -153,8 +161,10 @@ void BarWindow::restyle() {
     const Theme &theme = m_controller->theme();
     setFont(barFont(theme, config));
     setStyleSheet(buildStylesheet(theme, config));
-    // A font-size edit changes the panels' natural height even though their
-    // widgets are not rebuilt.
+    // A font-size/theme edit changes both the panel size hints and the row
+    // metrics (icons, value widths); let width-aware rows re-measure before
+    // the panel spacing is recomputed.
+    refreshPanelLayouts();
     updatePanelSpacing();
     // The root fill is painted by paintEvent; a color/opacity/corner change is
     // not necessarily visible to the style engine, so request a repaint.
@@ -167,8 +177,10 @@ void BarWindow::relayout() {
                                                   : QBoxLayout::TopToBottom);
     // A length/thickness edit changes how much room the panels have. The
     // per-tick relayout is a no-op when the shell geometry is unchanged.
-    if (configureShell())
+    if (configureShell()) {
+        refreshPanelLayouts();
         updatePanelSpacing();
+    }
 }
 
 QScreen *BarWindow::targetScreen() const {
@@ -336,6 +348,15 @@ void BarWindow::rebuildPanels() {
     }
 
     updatePanelSpacing();
+
+    // Panels only receive their real width once the bar layout has run. Queue
+    // one re-measure so narrow rows settle before the first paint (the resize
+    // events usually do this already, but a panel whose hint fits exactly may
+    // never be resized).
+    QTimer::singleShot(0, this, [this] {
+        refreshPanelLayouts();
+        updatePanelSpacing();
+    });
 
     m_scheduler.start(&m_panels, config.power.batteryIntervalMultiplier, config.bar.smooth,
                       config.bar.smoothBattery);
