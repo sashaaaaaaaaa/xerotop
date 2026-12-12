@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=xerotop
+Name=XeroTop
 GenericName=System Monitor
 Comment=Battery-conscious gkrellm-style system monitor bar
-Exec=xerotop
-Icon=cc.xeron.xerotop
+Exec=xerotop-qt
+Icon=cc.xeron.xerotop-qt
 Terminal=false
 Categories=System;Monitor;
-StartupWMClass=cc.xeron.xerotop
+StartupWMClass=cc.xeron.xerotop-qt

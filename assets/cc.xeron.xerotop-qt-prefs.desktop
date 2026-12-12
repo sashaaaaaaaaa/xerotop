@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=XeroTop Preferences
+GenericName=Preferences
+Comment=Configure the XeroTop system monitor bar
+Exec=xerotop-qt --prefs
+Icon=preferences-system
+Terminal=false
+Categories=Settings;
+StartupWMClass=cc.xeron.xerotop-qt
