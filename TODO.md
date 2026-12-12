@@ -1,4 +1,4 @@
-# xerotop — TODO
+# xerotop-qt — TODO
 
 Running list of planned work and ideas. Done items live in git history; this is
 what's *not* built yet.
@@ -15,8 +15,8 @@ what's *not* built yet.
   widths, etc.) needs tuning for a horizontal bar.
 - **Multiple bars** — more than one bar at once.
 - **Occlusion-aware pausing** — stop updating when the bar is covered/offscreen.
-- **Example themes** — ship a couple of `themes/*.toml` so the theme dropdown
-  isn't just "default" out of the box.
+- **More themes** — `breeze`, `breeze-light`, `gkrellm` and `nyz` ship embedded;
+  keep adding palette/font presets.
 
 ## Docs / site
 

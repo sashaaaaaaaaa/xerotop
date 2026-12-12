@@ -1,57 +1,48 @@
-# xerotop — working notes
+# xerotop-qt — working notes
 
 A gkrellm-style, battery-conscious Wayland (wlroots/layer-shell) system-monitor
-bar in Rust + GTK4. Meters, taskbar, and tray in one process. Preferences are a
-separate Qt6 Widgets app (`xerotop-prefs`) that edits the running bar over
-D-Bus. GPL-3.0-or-later.
+bar in C++ + Qt6. Meters, taskbar, tray and preferences live in one process.
+Preferences (`xerotop-qt --prefs`, or the bar's context menu) are in-process Qt6
+Widgets and apply edits live through `BarController` — there is no D-Bus control
+interface. GPL-3.0-or-later.
 
 ## Layout
 
-- `src/bar.rs` — assembles the layer-shell bar from config; owns the live-apply
-  tiers and the central scheduler.
-- `src/panels.rs` — every panel builder + the shared thread-locals/hosts. Panel
-  kinds: `header clock cpu cores memory gpu disk net sensors battery volume
-  brightness keyboard wx mail top uptime tasks tray`.
-- `src/dbus.rs` — the `cc.xeron.xerotop.Bar` service (`Apply`/`GetState`/`Ping`,
-  `StateChanged`). `Apply` parses both TOML documents first, rejects a stale base
-  revision, then dispatches the lightest tier from the shared `tier::needs`.
-- `src/config.rs`, `src/theme.rs` — thin `pub use` shims; the real schema and
-  theme resolver live in `crates/xerotop-common`.
-- `crates/xerotop-common/src/config.rs` — `Config`/`PanelConfig` (TOML at
-  `~/.config/xerotop/config.toml`) and the enums. New per-panel options go on
-  `PanelConfig` with `#[serde(default)]` and must be added to
-  `default_panels()`. Add-panel defaults are generated from the serde defaults
-  by `panel_kinds::default_panel()`, so there is no second literal to update.
-- `crates/xerotop-common/src/panel_kinds.rs` — the canonical panel-kind table
-  (`id`, label, graph/label-toggle flags) and add-panel defaults.
-- `crates/xerotop-common/src/{theme,palette,tier}.rs` — `Theme`, graph palette,
-  and the apply-tier classifier.
-- `crates/xerotop-common/src/{sensors,header}.rs` — shared hwmon discovery,
-  sensor defaults/palette and header glyph tables.
-- `crates/xerotop-prefs-core/` — cxx bridge used by the Qt app. Rust remains
-  the schema authority: it parses/validates TOML, resolves theme bundles via
-  `select_theme()`, and preserves comments on Save (`toml_edit` merge).
-- `qt-prefs/` — the C++ Qt Widgets app. Pages under `pages/`, the editable
-  toml++ document in `document.{h,cpp}`, D-Bus calls in `client.{h,cpp}`.
-- `src/prefs.rs` is gone; do not reintroduce an in-process GTK prefs window.
+- `cpp/app/` — `main.cpp` bootstrap, `--prefs` activation, single-instance
+  local socket (`single_instance.{h,cpp}`).
+- `cpp/bar/` — `bar_window.{h,cpp}` owns the layer-shell window, live-apply
+  tiers and the central scheduler. `bar_controller.{h,cpp}` is the in-process
+  apply/state/revision contract used by prefs.
+- `cpp/bar/panels/` — panel builders. Panel kinds: `header clock cpu cores
+  memory gpu disk net sensors battery volume brightness keyboard wx mail top
+  uptime tasks tray`.
+- `cpp/bar/platform/` — process-lifetime Wayland/D-Bus hosts: taskbar, tray,
+  icon lookup, power state, automatic (portal) theme switching.
+- `cpp/common/` — std/toml++ schema authority (no Qt): `Config`/`PanelConfig`
+  (TOML at `~/.config/xerotop-qt/config.toml`), theme resolution, palette,
+  panel kinds, sensor/header tables, tier classifier, comment-preserving
+  `mergeConfigText`, strict+backup+atomic save. Vendored header is
+  `third_party/toml.hpp`.
+- `cpp/prefs/` — Qt6 Widgets preferences app. `document.{h,cpp}` is the
+  comment-aware editable TOML model; pages live under `pages/`; `bridge.{h,cpp}`
+  wraps common helpers for the UI. Applies go directly through the live
+  `BarController` (no client/D-Bus object).
+- `themes/<name>.toml` — distributable palette + font presets; embedded into the
+  binary at configure time (`EMBEDDED_THEME_NAMES` in `CMakeLists.txt`).
+- `assets/` — `cc.xeron.xerotop-qt.desktop`, `cc.xeron.xerotop-qt-prefs.desktop`
+  and the icon, all using the `xerotop-qt` ids.
 
 ## Build / run
 
-- `make build` → `target/release/xerotop` **and**
-  `qt-prefs/build/xerotop-prefs` (CMake, Qt ≥ 6.5 Widgets/DBus/Svg).
-  `cargo build --release` alone builds the bar; `make prefs` only the Qt app.
-- Build green before committing: `cargo build --release`, `cargo test
-  --workspace`, and `cmake --build qt-prefs/build`.
-- Installed as a package (`/usr/bin/xerotop`, `/usr/bin/xerotop-prefs`), **not**
-  symlinks. The labwc menu "XeroTop" item + autostart launch `/usr/bin/xerotop`
-  (the package), so they run the *installed* build, not your dev tree.
-- Dev iteration: `make link` symlinks both release binaries into `~/.local/bin`,
-  so a rebuild updates them; `make run` / `make restart` rebuild + hot-swap the
-  bar.
-- To restart the running bar: `pkill xerotop && setsid -f xerotop >/dev/null 2>&1`.
-- `xerotop --prefs` execs a sibling `xerotop-prefs`, then `PATH`; there is no
-  in-process fallback. Run the dev prefs window directly:
-  `XDG_CONFIG_HOME=… DISPLAY=:0 QT_QPA_PLATFORM=xcb ./qt-prefs/build/xerotop-prefs`.
+- `make build` → `build/cpp/app/xerotop-qt` (CMake Release). `make run` launches
+  it; `make restart` hot-swaps the running bar; `make test` runs `ctest`.
+- `make install` goes through CMake (`DESTDIR`/`PREFIX` aware): binary, both
+  desktop entries, icon and license. `make link` symlinks the dev binary into
+  `~/.local/bin` so a rebuild updates `xerotop-qt`.
+- To restart the running bar: `pkill xerotop-qt && setsid -f xerotop-qt
+  >/dev/null 2>&1`.
+- A second `xerotop-qt` (or `--prefs`) sends an activation message over the
+  single-instance socket; it does not spawn a second bar or process.
 
 ## Live-apply tiers (preserve graph history!)
 
@@ -66,12 +57,20 @@ edit. Use the lightest tier that does the job:
   graph history. Only for structural changes (add/remove/reorder panels, edge
   flip, panel-content toggles).
 
-`Apply` is versioned: prefs sends the revision its document was based on and
-rejects stale replies; the prefs rebases bar-owned keys (`theme`, `temp.sensor`,
-`header_button`) rather than reverting a theme the bar switched itself.
+`BarController::apply()` is versioned: prefs sends the revision its document was
+based on and rejects stale replies; on a stale rejection prefs rebases bar-owned
+keys (`theme`, `temp.sensor`, `header_button`) and retries once, rather than
+reverting a theme the bar switched itself. It emits `stateChanged()`
+synchronously from inside `apply()`, so `PrefsWindow::handleState()` runs before
+`applyNow()` finishes — respect `m_dirty`/`m_themeDirty` there.
+
 Qt text fields commit on `editingFinished` (Enter **and** focus-out) — do not
 wire only `returnPressed`, or "type + Save" silently drops the edit. Spins,
 combos and checks write immediately.
+
+Comment-preserving save: prefs merges the edited document into the text it
+loaded with `mergeConfigText(original, edited)`, then writes through the common
+strict writer (backup + atomic replace).
 
 ## Qt prefs theming
 
@@ -90,8 +89,8 @@ Themes live in `themes/<name>.toml` and are **palette + fonts only**. A theme ma
 technically also carry `[[header]]` and `[[sensors]]` tables, but a theme switch
 **applies those to the user's config** — i.e. it overwrites the user's header
 buttons / sensor colors. That machinery exists only for the prefs
-"Save + panel colors" button (theme bundles are resolved in Rust by
-`select_theme()`). **When adding a distributable color preset, include ONLY the
+"Save + panel colors" button (theme bundles are resolved in C++ by
+`selectTheme()`). **When adding a distributable color preset, include ONLY the
 scalar palette/font fields — no `[[header]]` or `[[sensors]]` blocks.**
 (`gkrellm`/`nyz` are correct references; strip any header blocks you copy from a
 theme made via "Save + panel colors".)
@@ -101,29 +100,24 @@ Required fields (see any theme or `Theme::default()`): `font_family`, `backgroun
 violet`, `led_on`, `graph_background`, `graph_background_opacity`. Use a Nerd Font
 for `font_family` or the glyphs render as tofu (default: `FiraCode Nerd Font Mono`).
 
-To ship a theme built into the binary, add it to `EMBEDDED_THEMES` in
-`crates/xerotop-common/src/theme.rs` via `include_str!("../../../themes/<name>.toml")` —
-then it shows in the prefs picker without a config-dir copy. Resolution order:
-filesystem theme → embedded → default.
+To ship a theme built into the binary, add its name to `XEROTOP_EMBEDDED_THEME_NAMES`
+in `CMakeLists.txt` — the configure step generates the embedded table, so it shows
+in the prefs picker without a config-dir copy. Resolution order: filesystem theme
+→ embedded → default.
 
 ## Packaging
 
-- `packaging/aur/PKGBUILD` (`xerotop-git`) builds from git and installs via
+- `packaging/aur/PKGBUILD` (`xerotop-qt-git`) builds from git and installs via
   `make install DESTDIR="$pkgdir" PREFIX=/usr` (a normal DESTDIR/PREFIX install;
-  `make link` is the dev-only symlink shortcut). It ships both binaries and both
-  desktop entries.
-- `build()` runs `cargo build --frozen --release` and then configures/builds
-  `qt-prefs` with CMake.
-- `options=('!lto' '!debug')`: `!lto` because the `ring` crate (pulled in by the
-  weather HTTPS fetch) ships non-LTO assembly and fails to link under makepkg's
-  LTO; `!debug` skips an empty debug split package.
-- Deps: `gtk4 gtk4-layer-shell ttf-firacode-nerd qt6-base qt6-svg`;
-  makedeps add `git cargo cmake`; `brightnessctl` optdepend.
+  `make link` is the dev-only symlink shortcut). It ships the single binary and
+  both desktop entries.
+- Deps: `layer-shell-qt qt6-base ttf-firacode-nerd alsa-lib wayland libxcb`;
+  makedeps add `git cmake pkgconf`; `brightnessctl` optdepend.
 - Rebuild/install: `cd packaging/aur && makepkg -sfi`.
 - `packaging/slackware/` packages the checkout it lives in (`SRC` defaults to
   the repo root, no `.info`/tarball): `cd packaging/slackware &&
-  ./xerotop.SlackBuild`. It builds the bar with cargo and the Qt prefs app with
-  CMake, then installs both binaries in a normal `$PKG/usr` tree.
+  ./xerotop-qt.SlackBuild`. It builds with CMake and installs the normal
+  `$PKG/usr` tree.
 
 ## Commits
 

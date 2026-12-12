@@ -1,20 +1,21 @@
-# xerotop
+# xerotop-qt
 
-<img src="www/screenshot.png" align="right" width="190" alt="xerotop bar: clock, CPU/MEM/GPU/DISK/NET graphs, sensors, uptime + load, weather, keyboard LEDs, volume/brightness, top processes, taskbar and tray">
+<img src="www/screenshot.png" align="right" width="190" alt="xerotop-qt bar: clock, CPU/MEM/GPU/DISK/NET graphs, sensors, uptime + load, weather, keyboard LEDs, volume/brightness, top processes, taskbar and tray">
 
 A **gkrellm-style, battery-conscious system monitor** for Wayland (wlroots /
-layer-shell), in Rust + GTK4. A vertical (or horizontal) stack of live meters —
+layer-shell), in C++ + Qt6. A vertical (or horizontal) stack of live meters —
 CPU (overall + per-core), memory, GPU, disk, network, temps/fans, battery,
 volume, brightness, a top process list, uptime, keyboard LEDs, weather, and
 maildir counts — plus a real **taskbar** and **system tray with cascading
-menus**, all in **one
-process** with **zero polling subprocesses**. The bar is GTK4; preferences live
-in a separate Qt6 Widgets app that talks to it over D-Bus and follows your
-desktop's native Qt style.
+menus**, all in **one process** with **zero polling subprocesses**. The bar and
+its Qt6 Widgets preferences window share that process: `xerotop-qt --prefs` (or
+the bar's context menu) opens the settings dialog, which applies edits live
+in-process.
 
 It's the successor to an [ewwii](https://github.com/Ewwii-sh/ewwii)-based bar
-that spawned ~600 shell processes per second to poll metrics. xerotop reads
-`/proc`, `/sys`, ALSA and statvfs natively and redraws only on new data.
+that spawned ~600 shell processes per second to poll metrics, and to the
+original Rust + GTK4 `xerotop`. xerotop-qt reads `/proc`, `/sys`, ALSA and
+statvfs natively and redraws only on new data.
 
 ## Design principles
 
@@ -22,19 +23,19 @@ that spawned ~600 shell processes per second to poll metrics. xerotop reads
   at its own (possibly fractional) interval; on battery every interval is
   stretched by a configurable multiplier. With `smooth = false` (stepped graphs)
   there are no extra wakeups — graphs redraw only when a new sample arrives. The
-  default `smooth = true` adds continuous scrolling via a frame clock (prettier,
-  but it does redraw per frame while visible); flip it off for minimal wakeups.
+  default `smooth = true` adds continuous scrolling, which redraws per frame
+  while visible; flip it off for minimal wakeups.
 - **Worse-is-better.** Smallest thing that genuinely works, then iterate.
-- **Single process.** Metrics, taskbar via wlr-foreign-toplevel, and tray via
-  StatusNotifier all live in-process — no IPC, no sockets, no helper daemons.
-  (Each Wayland/D-Bus protocol gets its own thread; snapshots stream to GTK over
-  channels.)
+- **Single process.** Metrics, taskbar via wlr-foreign-toplevel, tray via
+  StatusNotifier, and the preferences window all live in-process — no IPC, no
+  control sockets, no helper daemons. (Each Wayland/D-Bus protocol gets its own
+  thread; snapshots stream to the UI over channels.)
 - **Configure by prefs, not a config language.** Plain, stable TOML. The format
   is boring on purpose and will not be rug-pulled.
 - **Orientation-agnostic.** Vertical and horizontal bars share one layout model;
   multiple bars are a planned extension. v1 ships the vertical bar.
 
-## Status — feature-complete vs. the ewwii bar it replaces
+## Status — feature-complete vs. the bar it replaces
 
 Working:
 
@@ -44,11 +45,12 @@ Working:
 - meter panels: **CPU**, **CORES** (per-core mini bars), **MEM**, **GPU**,
   **DISK** (usage bar + read/write graphs), **NET**. Each metric panel has a
   per-panel "show label" toggle, so e.g. `cores` can sit under `cpu` headerless.
-- **SENSORS** (`sensors`, formerly `temp`): fully configurable — pick any hwmon temp/fan/voltage from a list,
-  label/color/reorder each, plus an optional averaged row (bar + trend + value)
-- **battery / volume / brightness** as icon + rounded level bar + value, with **scroll/click
-  control** (volume via ALSA, brightness via `brightnessctl`, right-click volume
-  opens a configurable mixer)
+- **SENSORS** (`sensors`, formerly `temp`): fully configurable — pick any hwmon
+  temp/fan/voltage from a list, label/color/reorder each, plus an optional
+  averaged row (bar + trend + value)
+- **battery / volume / brightness** as icon + rounded level bar + value, with
+  **scroll/click control** (volume via ALSA, brightness via `brightnessctl`,
+  right-click volume opens a configurable mixer)
 - **TOP** process list (configurable count), **UPTIME** (optional 1/5/15-min
   load averages), **keyboard LEDs** (caps/num/scroll),
   **WEATHER** (wttr.in, no API key — compact icon + temp, full report on hover)
@@ -56,7 +58,7 @@ Working:
   off-thread, hides where there's no maildir, click runs a configured command
 - **header**: a styled clock + date with **4 configurable icon slots** (left/right
   of both the time and date), each a custom glyph + command + color (`@menu`
-  opens the power popover)
+  opens the power menu)
 - **tasks** (`tasks`): open windows via wlr-foreign-toplevel — app icons, focus
   highlight, minimized = grayed/italic, left-click activate, right-click minimize.
   Two layouts: icon+title rows, or an `icons_only` dock-style grid (titles on
@@ -65,19 +67,19 @@ Working:
   left-click activate, right-click **cascading D-Bus menu** with hover submenus
   and full `AboutToShow` support; menu item ids are resolved by path from the
   freshest layout so apps that renumber mid-open (nm-applet, …) don't misfire
-- **live preferences GUI** — right-click any dead space on the bar (gkrellm-style)
-  for Preferences/Quit, or run `xerotop --prefs`. A separate Qt6 window that
-  follows the system Qt style (qt6ct, Kvantum, KDE/Breeze, …), with four tabs:
-  **General** (bar geometry + power), **Theme**, **Layout** (which panels, drag
-  to reorder), and **Panels** (a master-detail pane — pick a panel on the left,
-  configure it on the right: interval, graph + label toggles, sensors, weather,
-  mail, tray, header icons + commands, volume mixer). Every control applies
-  instantly.
+- **live preferences GUI** — right-click any dead space on the bar
+  (gkrellm-style) for Preferences/Quit, or run `xerotop-qt --prefs`. A Qt6
+  window that follows the system Qt style (qt6ct, Kvantum, KDE/Breeze, …), with
+  four tabs: **General** (bar geometry + power), **Theme**, **Layout** (which
+  panels, drag to reorder), and **Panels** (a master-detail pane — pick a panel
+  on the left, configure it on the right: interval, graph + label toggles,
+  sensors, weather, mail, tray, header icons + commands, volume mixer). Every
+  control applies instantly in the same process.
 - **themes** — colors + font tiers (small/normal/large) are data, not baked CSS.
   The built-in `default` reproduces the dark look. The Theme tab has two save
   buttons: **Save theme** (palette + fonts) and **Save + panel colors** (also
   bundles the current sensor colors + header buttons); both write
-  `~/.config/xerotop/themes/<name>.toml`. Loading a theme that carries panel
+  `~/.config/xerotop-qt/themes/<name>.toml`. Loading a theme that carries panel
   colors applies them, so a theme can capture a full look, not just the palette.
 
 Planned (see `TODO.md`): MPRIS now-playing / network-info panels,
@@ -86,51 +88,47 @@ occlusion-aware pausing, multiple bars, horizontal polish.
 ## Build & run
 
 ```sh
-make build       # bar + Qt prefs (needs Qt6 and CMake)
-./target/release/xerotop
+make build       # the single xerotop-qt binary (CMake, Release)
+./build/cpp/app/xerotop-qt
 
-# Bar only, without the prefs app:
-cargo build --release
+make run         # build + run in the foreground
+make restart     # build + hot-swap the running bar
 ```
 
-`make install` installs both binaries (`xerotop`, `xerotop-prefs`) plus the
-desktop entries and icon; `make link` symlinks the build-tree binaries into
-`~/.local/bin` for development. The prefs app reads and writes the same
-`config.toml` and sends live edits to the running bar over D-Bus.
+`make install` installs the binary, desktop entries, icon and license through
+CMake (`DESTDIR`/`PREFIX` aware); `make link` symlinks the dev binary into
+`~/.local/bin` so a rebuild updates `xerotop-qt` directly.
 
 On Slackware, `packaging/slackware/` contains a SlackBuild that packages the
 checkout it lives in (no source tarball or `.info` needed):
 
 ```sh
 cd packaging/slackware
-./xerotop.SlackBuild
-sudo installpkg /tmp/xerotop-*.tgz
+./xerotop-qt.SlackBuild
+sudo installpkg /tmp/xerotop-qt-*.tgz
 ```
 
-Requires GTK4, `gtk4-layer-shell`, a wlroots compositor (labwc, sway, …), and a
-**Nerd Font** for the glyphs — the default theme uses *FiraCode Nerd Font Mono*
-(`ttf-firacode-nerd`); without one the clock/sensor/weather/etc. icons render as
-tofu boxes. The preferences app needs Qt ≥ 6.5 (Widgets, DBus, Svg) and CMake.
-For tray/taskbar/brightness also: a StatusNotifier-capable session, the
-foreign-toplevel protocol, and `brightnessctl` on `PATH`.
-
-### Toolchain note
-
-Uses **gtk4-rs 0.11** / **gtk4-layer-shell 0.8**, which need Rust **1.92** or
-newer.
+Requires Qt ≥ 6.5 (Widgets, DBus, Network), LayerShellQt, ALSA, Wayland client
+and xcb development files, and a **Nerd Font** for the glyphs — the default
+theme uses *FiraCode Nerd Font Mono* (`ttf-firacode-nerd`); without one the
+clock/sensor/weather/etc. icons render as tofu boxes. For tray/taskbar/brightness
+also: a StatusNotifier-capable session, the foreign-toplevel protocol, and
+`brightnessctl` on `PATH`.
 
 ## Configuration
 
-Most people won't touch the file — right-click the bar (or `xerotop --prefs`)
+Most people won't touch the file — right-click the bar (or `xerotop-qt --prefs`)
 and use the GUI: pick a panel on the left, configure it on the right, everything
 applies live.
 
 ![Panels preferences — master-detail per-panel config](www/panelprefs.png)
 
-First run writes `~/.config/xerotop/config.toml`; the equivalent under the hood:
+First run writes `~/.config/xerotop-qt/config.toml`; an existing
+`~/.config/xerotop/` tree is copied over once on first launch (the old
+directory is then no longer read). The equivalent under the hood:
 
 ```toml
-theme = "default"   # built-in, or a name under ~/.config/xerotop/themes/<name>.toml
+theme = "default"   # built-in, or a name under ~/.config/xerotop-qt/themes/<name>.toml
 
 [bar]
 edge = "right"      # left | right | top | bottom  (left/right = vertical)
@@ -138,7 +136,7 @@ thickness = 150     # px: width for vertical bars, height for horizontal
 length = "full"     # "full" to fill the edge, or a pixel count (e.g. 600)
 align = "center"    # start | center | end  (where a fixed-length bar sits)
 layer = "top"       # top | bottom | background | overlay (bottom = windows over bar)
-monitor = 0         # output index; -1 = compositor's choice
+monitor = "auto"    # output name, or "auto"
 reverse = false     # reverse panel order (handy on horizontal bars: clock at the end)
 smooth = true       # continuous graph scrolling on AC; false = stepped (less battery)
 smooth_battery = false  # smooth scrolling on battery too (default off = fewer wakeups)
@@ -188,22 +186,21 @@ show_label = true                   # false = drop the "CPU" header row
 
 ## Architecture
 
-| Module | Role |
+| Directory | Role |
 |---|---|
-| `crates/xerotop-common/` | shared TOML schema + defaults, theme resolution, palette, panel kinds, sensor/header tables, live-apply tier classifier |
-| `src/config.rs`, `src/theme.rs` | re-export shims so the bar keeps its `crate::config` / `crate::theme` paths |
-| `src/dbus.rs` | live-prefs service (`Apply` / `GetState` / `Ping` / `StateChanged`) dispatching the minimal apply tier |
-| `src/power.rs`   | AC/battery detection (`/sys/class/power_supply`) |
-| `src/metrics.rs` | native samplers: cpu (+ per-core), mem, gpu, disk (statvfs), net, hwmon sensor discovery/read, battery, ALSA volume, brightness, keyboard LEDs, uptime |
-| `src/widgets.rs` | reusable `Graph` (multi-series, filled, dynamic min..max), `Bar` level meter, `Cores` per-core bars |
-| `src/panels.rs`  | `Panel` builders + taskbar/tray/weather hosts (icon resolution, cascading menus) |
-| `src/taskbar.rs` | calloop thread: wlr-foreign-toplevel client → toplevel snapshots / actions |
-| `src/tray.rs`    | tokio thread: StatusNotifier host (`system-tray`) → item+menu snapshots / actions |
-| `src/weather.rs` | background thread: wttr.in fetch → weather snapshots over a channel |
-| `src/bar.rs`     | layer-shell window, `BarHandle::apply()` live re-render, right-click menu, scheduler |
-| `src/main.rs`    | app bootstrap, `--prefs` |
-| `crates/xerotop-prefs-core/` | cxx bridge + comment-preserving TOML merge for the prefs app |
-| `qt-prefs/` | Qt6 Widgets preferences app (General / Theme / Layout / Panels) |
+| `cpp/common/` | shared TOML schema + defaults, theme resolution, palette, panel kinds, sensor/header tables, config merge, live-apply tier classifier |
+| `cpp/bar/` | layer-shell window, panel builders, native metric samplers, taskbar/tray hosts, scheduler and CSS generation |
+| `cpp/bar/panels/` | one builder per panel kind (header, metrics, sensors, mail/weather, taskbar, tray) |
+| `cpp/bar/platform/` | Wayland/D-Bus hosts: taskbar, tray, icons, power, automatic theme switch |
+| `cpp/prefs/` | Qt6 Widgets preferences app (General / Theme / Layout / Panels) using the bar's `BarController` in-process |
+| `cpp/app/` | `main.cpp` bootstrap, `--prefs` activation and the single-instance socket |
+
+## Renamed from xerotop
+
+The project moved from Rust + GTK4 to C++ + Qt6 and now ships one binary named
+`xerotop-qt`. There are no compatibility `xerotop` / `xerotop-prefs` commands or
+desktop entries; the old config tree is imported once into
+`~/.config/xerotop-qt/`.
 
 ## License
 
