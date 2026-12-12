@@ -218,17 +218,18 @@ QWidget *centeredRow(QWidget *left, QWidget *center, QWidget *right) {
     return row;
 }
 
-/// A row that puts differently sized labels on one text baseline.
+/// A row that optically centres differently sized labels against each other.
 ///
-/// GTK's `valign = Baseline` (what the original bar used for the AM/PM suffix)
-/// aligns glyph baselines, not widget boxes. Qt's box and grid layouts ignore
-/// Qt::AlignBaseline for widgets, so compute it from the label font metrics.
-class BaselineRowLayout : public QLayout {
+/// Aligning the AM/PM suffix to the time's glyph baseline (GTK's
+/// `valign = Baseline`) leaves it sitting visibly low, because the smaller font
+/// has a smaller ascent. Centre each label's ascent box instead so the suffix
+/// sits against the middle of the clock digits.
+class CenteredTextRowLayout : public QLayout {
 public:
-    explicit BaselineRowLayout(int spacing) : m_spacing(spacing) {
+    explicit CenteredTextRowLayout(int spacing) : m_spacing(spacing) {
         setContentsMargins(0, 0, 0, 0);
     }
-    ~BaselineRowLayout() override {
+    ~CenteredTextRowLayout() override {
         while (QLayoutItem *item = takeAt(0))
             delete item;
     }
@@ -262,13 +263,13 @@ public:
             if (const QWidget *widget = item->widget())
                 maxAscent = std::max(maxAscent, widget->fontMetrics().ascent());
         }
-        const int baseline = contentTop + maxAscent;
         int x = rect.x();
         for (QLayoutItem *item : m_items) {
             const QSize hint = item->sizeHint();
             const QWidget *widget = item->widget();
             const int ascent = widget ? widget->fontMetrics().ascent() : maxAscent;
-            item->setGeometry(QRect(x, baseline - ascent, hint.width(), hint.height()));
+            const int top = contentTop + (maxAscent - ascent) / 2;
+            item->setGeometry(QRect(x, top, hint.width(), hint.height()));
             x += hint.width() + m_spacing;
         }
     }
@@ -392,7 +393,7 @@ ClockWidgets buildClockWidgets(const std::optional<HeaderButton> &leftButton,
     auto *ampm = panelLabel("clock-ampm");
     ampm->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     auto *timeWidget = new QWidget;
-    auto *timeLayout = new BaselineRowLayout(3);
+    auto *timeLayout = new CenteredTextRowLayout(3);
     timeWidget->setLayout(timeLayout);
     timeLayout->addWidget(time);
     timeLayout->addWidget(ampm);
