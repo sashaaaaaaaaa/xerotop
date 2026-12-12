@@ -66,6 +66,40 @@ struct ThemeMeter {
     bool operator==(const ThemeMeter &) const = default;
 };
 
+/// How an image surface is stretched over its target rectangle.
+enum class SurfaceMode { Tile, Stretch, NineSlice };
+
+/// One image-backed surface in a theme pack. Paths are relative to the pack
+/// directory (`Theme::assetDir`) and are never absolute.
+struct ThemeSurface {
+    std::string image;
+    SurfaceMode mode = SurfaceMode::NineSlice;
+    /// Nine-slice corner/edge size in image pixels.
+    int slice = 4;
+    double opacity = 1.0;
+    std::string tint = "#000000";
+    double tintOpacity = 0.0;
+    /// Horizontal sprite-sheet frames (meter indicator); 1 = a single image.
+    int frames = 1;
+
+    bool operator==(const ThemeSurface &) const = default;
+};
+
+/// Image surfaces a theme pack may provide. Absent surfaces fall back to the
+/// palette-painted look, so flat `.toml` themes remain valid.
+struct ThemeSurfaces {
+    std::optional<ThemeSurface> bar;
+    std::optional<ThemeSurface> panel;
+    std::optional<ThemeSurface> chart;
+    std::optional<ThemeSurface> meterTrack;
+    std::optional<ThemeSurface> meterIndicator;
+
+    bool hasAny() const {
+        return bar || panel || chart || meterTrack || meterIndicator;
+    }
+    bool operator==(const ThemeSurfaces &) const = default;
+};
+
 struct Theme {
     std::string fontFamily = "FiraCode Nerd Font Mono";
     std::string background = "#101014";
@@ -86,6 +120,10 @@ struct Theme {
     ThemeMetrics metrics;
     ThemeGraph graph;
     ThemeMeter meter;
+    ThemeSurfaces surfaces;
+    /// Directory relative surface paths resolve against. Set by resolveTheme()
+    /// for packed themes; never serialized.
+    std::string assetDir;
     std::optional<std::vector<TempSensor>> sensors;
     std::optional<std::vector<HeaderButton>> header;
 
@@ -118,6 +156,12 @@ Rgba rgbaFromHex(std::string_view text, double alpha);
 
 std::optional<MeterStyle> meterStyleFromToml(std::string_view text);
 std::string_view meterStyleToToml(MeterStyle style);
+
+std::optional<SurfaceMode> surfaceModeFromToml(std::string_view text);
+std::string_view surfaceModeToToml(SurfaceMode mode);
+
+/// True when a surface image path is relative and stays inside its pack.
+bool isSafeThemeAssetPath(std::string_view image);
 
 /// One built-in theme. Defined by a generated translation unit that embeds
 /// `themes/*.toml`, mirroring the Rust `include_str!` list.

@@ -15,6 +15,7 @@ namespace xerotop {
 
 class TaskbarHost;
 class TrayHost;
+class ThemeAssets;
 
 struct Panel {
     QWidget *widget = nullptr;
@@ -43,6 +44,8 @@ struct PanelContext {
     /// spawned exactly once.
     TaskbarHost *taskbar = nullptr;
     TrayHost *tray = nullptr;
+    /// Theme-pack image surfaces; null for tests and flat themes.
+    ThemeAssets *assets = nullptr;
 };
 
 /// Build a panel from its config, or nullopt for an unknown type. Header/clock,

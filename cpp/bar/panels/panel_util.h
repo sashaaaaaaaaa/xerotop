@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <optional>
 #include <utility>
 
 #include <QColor>
@@ -14,6 +15,9 @@
 #include "theme.h"
 
 namespace xerotop {
+
+struct PanelContext;
+class ThemeAssets;
 
 /// A label that elides its stored text to the available width and keeps the
 /// full text in a tooltip. Long `top` process names and weather conditions use
@@ -39,8 +43,30 @@ private:
     QString m_full;
 };
 
-/// A vertical panel container with the theme's inner padding and spacing.
-QWidget *panelBox(const ThemeMetrics &metrics = ThemeMetrics{});
+/// A vertical panel container with the theme's inner padding and spacing. It
+/// also paints the optional theme-pack panel surface and border behind its
+/// contents; `BarWindow::restyle()` updates it in place.
+class PanelFrame : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit PanelFrame(QWidget *parent = nullptr);
+
+    void setTheme(const Theme &theme, ThemeAssets *assets);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    ThemeAssets *m_assets = nullptr;
+    std::optional<ThemeSurface> m_surface;
+    int m_border = 0;
+    QColor m_borderColor;
+};
+
+PanelFrame *panelBox(const ThemeMetrics &metrics = ThemeMetrics{});
+/// Panel container resolved from the live context (metrics + pack surfaces).
+PanelFrame *panelBox(const PanelContext &context);
 
 QLabel *panelLabel(const QString &text, const char *role);
 

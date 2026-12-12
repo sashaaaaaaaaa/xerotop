@@ -41,6 +41,8 @@ add_library(xerotop_bar STATIC
     scheduler.h
     style.cpp
     style.h
+    theme_assets.cpp
+    theme_assets.h
     metrics/metrics.cpp
     metrics/metrics.h
     metrics/mail_sampler.cpp

@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 #include <toml.hpp>
 
@@ -63,7 +64,84 @@ PrefsSaveResult saveConfigFile(std::string_view originalToml, std::string_view e
 
 namespace {
 
-PrefsSaveResult writeThemeFile(std::string_view name, const Theme &theme) {
+bool isInside(const fs::path &base, const fs::path &path) {
+    auto baseIt = base.begin();
+    auto pathIt = path.begin();
+    for (; baseIt != base.end(); ++baseIt, ++pathIt) {
+        if (pathIt == path.end() || *pathIt != *baseIt)
+            return false;
+    }
+    return true;
+}
+
+std::vector<const ThemeSurface *> themeSurfaces(const Theme &theme) {
+    std::vector<const ThemeSurface *> out;
+    for (const std::optional<ThemeSurface> *surface :
+         {&theme.surfaces.bar, &theme.surfaces.panel, &theme.surfaces.chart,
+          &theme.surfaces.meterTrack, &theme.surfaces.meterIndicator}) {
+        if (*surface)
+            out.push_back(&**surface);
+    }
+    return out;
+}
+
+bool copyPackAssets(const fs::path &packDir, const Theme &theme, const Theme &source,
+                    std::string *error) {
+    std::error_code ec;
+    const fs::path sourceDir =
+        source.assetDir.empty() ? fs::path()
+                                : fs::weakly_canonical(fs::path(source.assetDir), ec);
+    if (!source.assetDir.empty() && ec) {
+        *error = "cannot read the source theme pack";
+        return false;
+    }
+
+    for (const ThemeSurface *surface : themeSurfaces(theme)) {
+        if (!isSafeThemeAssetPath(surface->image)) {
+            *error = "asset path '" + surface->image + "' must stay inside the theme pack";
+            return false;
+        }
+        const fs::path relative(surface->image);
+        const fs::path destination = packDir / relative;
+
+        // Never write through a symlink that could point outside the pack.
+        std::error_code linkError;
+        if (fs::is_symlink(destination, linkError)) {
+            fs::remove(destination, ec);
+            if (ec) {
+                *error = "cannot replace asset '" + surface->image + "'";
+                return false;
+            }
+        }
+        if (fs::is_regular_file(destination, ec))
+            continue;
+        if (sourceDir.empty()) {
+            *error = "asset '" + surface->image + "' has no source pack to copy from";
+            return false;
+        }
+        // Resolve the source path and keep it inside the pack, the same rule
+        // the runtime asset loader applies.
+        const fs::path from = fs::weakly_canonical(sourceDir / relative, ec);
+        if (ec || !fs::is_regular_file(from, ec) || !isInside(sourceDir, from)) {
+            *error = "asset '" + surface->image + "' is missing from the source pack";
+            return false;
+        }
+        fs::create_directories(destination.parent_path(), ec);
+        if (ec) {
+            *error = "cannot create theme asset directory";
+            return false;
+        }
+        fs::copy_file(from, destination, fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            *error = "cannot copy asset '" + surface->image + "'";
+            return false;
+        }
+    }
+    return true;
+}
+
+PrefsSaveResult writeThemeFile(std::string_view name, const Theme &theme,
+                               std::string_view sourceName) {
     PrefsSaveResult out;
     if (name == "default") {
         out.error = "theme name 'default' is reserved";
@@ -73,9 +151,39 @@ PrefsSaveResult writeThemeFile(std::string_view name, const Theme &theme) {
         out.error = "use only letters, digits, '-' or '_'";
         return out;
     }
+
     std::error_code ec;
-    fs::create_directories(themesDir(), ec);
-    const fs::path path = themesDir() / (std::string(name) + ".toml");
+    const fs::path dir = themesDir();
+    const fs::path packDir = dir / std::string(name);
+    const fs::path packFile = packDir / "theme.toml";
+    const fs::path flatFile = dir / (std::string(name) + ".toml");
+    const bool pack = theme.surfaces.hasAny() || fs::is_regular_file(packFile, ec);
+
+    fs::path path;
+    if (pack) {
+        // A flat file would shadow the pack (flat is resolved first), so do not
+        // silently write a pack that would never load.
+        if (fs::is_regular_file(flatFile, ec)) {
+            out.error = "a flat theme file with this name already exists";
+            return out;
+        }
+        fs::create_directories(packDir, ec);
+        if (ec) {
+            out.error = "cannot create theme pack directory";
+            return out;
+        }
+        const Theme source = sourceName.empty() ? Theme{} : resolveTheme(sourceName);
+        std::string copyError;
+        if (!copyPackAssets(packDir, theme, source, &copyError)) {
+            out.error = copyError;
+            return out;
+        }
+        path = packFile;
+    } else {
+        fs::create_directories(dir, ec);
+        path = flatFile;
+    }
+
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file) {
         out.error = "cannot write theme";
@@ -93,18 +201,19 @@ PrefsSaveResult writeThemeFile(std::string_view name, const Theme &theme) {
 
 } // namespace
 
-PrefsSaveResult saveThemeFile(std::string_view name, std::string_view themeToml) {
+PrefsSaveResult saveThemeFile(std::string_view name, std::string_view themeToml,
+                              std::string_view sourceName) {
     Diagnostics diag;
     const Theme theme = parseThemeText(themeToml, &diag, true);
     if (!diag.ok())
         return {false, "theme: " + (diag.errors.empty() ? std::string("invalid")
                                                         : diag.errors.front()),
                 {}};
-    return writeThemeFile(name, theme);
+    return writeThemeFile(name, theme, sourceName);
 }
 
 PrefsSaveResult saveThemeWithPanels(std::string_view configToml, std::string_view themeToml,
-                                    std::string_view name) {
+                                    std::string_view name, std::string_view sourceName) {
     Diagnostics configDiag;
     const Config config = parseConfigText(configToml, &configDiag, true);
     if (!configDiag.ok())
@@ -117,8 +226,10 @@ PrefsSaveResult saveThemeWithPanels(std::string_view configToml, std::string_vie
 
     theme.sensors = config.temp.sensors;
     theme.header = config.header;
-    return writeThemeFile(name, theme);
+    return writeThemeFile(name, theme, sourceName);
 }
+
+bool themeHasSurfaces(std::string_view name) { return resolveTheme(name).surfaces.hasAny(); }
 
 std::vector<std::string> themeNamesList() { return listThemeNames(); }
 

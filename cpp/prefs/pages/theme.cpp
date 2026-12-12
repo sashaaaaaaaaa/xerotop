@@ -48,6 +48,13 @@ ThemePage::ThemePage(PrefsWindow *window, QWidget *parent) : PrefsPage(window, p
            "also restores sensor colours and header buttons."));
     form->addRow(tr("Theme"), m_selector);
 
+    m_surfaceNote = new QLabel(
+        tr("This theme pack includes image surfaces (bar, panels, charts or meters). "
+           "Its artwork is used as-is; v1 has no asset editor."));
+    m_surfaceNote->setWordWrap(true);
+    m_surfaceNote->setVisible(false);
+    form->addRow(m_surfaceNote);
+
     auto *fontRow = new QWidget;
     auto *fontLayout = new QHBoxLayout(fontRow);
     fontLayout->setContentsMargins(0, 0, 0, 0);
@@ -220,6 +227,9 @@ void ThemePage::reload() {
 
     refreshNames();
 
+    const QString activeTheme = doc().getString("theme", QStringLiteral("default"));
+    m_surfaceNote->setVisible(themeHasSurfaces(activeTheme.toStdString()));
+
     const Document &theme = m_window->themeDoc();
     const QString family = theme.getString("font_family", QStringLiteral("FiraCode Nerd Font Mono"));
     m_font->setText(family);
@@ -274,20 +284,22 @@ void ThemePage::saveTheme(bool withPanels) {
         return;
     }
 
+    const std::string sourceName = doc().getString("theme", QStringLiteral("default")).toStdString();
     const PrefsSaveResult result =
         withPanels
             ? saveThemeWithPanels(m_window->doc().text().toStdString(),
                                      m_window->themeDoc().text().toStdString(),
-                                     name.toStdString())
-            : saveThemeFile(name.toStdString(), m_window->themeDoc().text().toStdString());
+                                     name.toStdString(), sourceName)
+            : saveThemeFile(name.toStdString(), m_window->themeDoc().text().toStdString(),
+                            sourceName);
     if (!result.ok) {
         m_window->setStatus(tr("Save theme failed: %1").arg(qs(result.error)));
         return;
     }
 
     m_name->clear();
-    // Making it active re-resolves the just-written file through Rust, so the
-    // window and the bar share the bundle it may now carry.
+    // Making it active re-resolves the just-written file, so the window and the
+    // bar share the bundle it may now carry.
     m_window->selectTheme(name);
     m_window->setStatus(tr("Theme saved to %1").arg(qs(qs(result.path))));
     reload();

@@ -40,7 +40,7 @@ protected:
 };
 
 std::optional<Panel> buildMail(const PanelConfig &, const PanelContext &context) {
-    QWidget *root = panelBox(context.theme.metrics);
+    QWidget *root = panelBox(context);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
 
     auto *row = new ClickRow;
@@ -106,7 +106,7 @@ std::optional<Panel> buildMail(const PanelConfig &, const PanelContext &context)
 }
 
 std::optional<Panel> buildWeather(const PanelConfig &, const PanelContext &context) {
-    QWidget *root = panelBox(context.theme.metrics);
+    QWidget *root = panelBox(context);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
 
     auto *row = new QWidget;

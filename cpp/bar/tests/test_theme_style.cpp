@@ -5,15 +5,19 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
 
 #include <QApplication>
 #include <QColor>
+#include <QDir>
 #include <QImage>
 #include <QLayout>
 #include <QPainter>
+#include <QRectF>
+#include <QTemporaryDir>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -21,6 +25,7 @@
 #include "bar_window.h"
 #include "panels/panel_util.h"
 #include "theme.h"
+#include "theme_assets.h"
 #include "widgets/meter_widgets.h"
 
 namespace {
@@ -46,6 +51,166 @@ QImage render(QWidget &widget) {
 QColor pixel(const QImage &image, int x, int y) {
     return image.pixelColor(std::clamp(x, 0, image.width() - 1),
                             std::clamp(y, 0, image.height() - 1));
+}
+
+QImage renderSurface(const xerotop::ThemeAssets &assets, const xerotop::ThemeSurface &surface,
+                     const QSize &size) {
+    QImage image(size, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    const bool painted =
+        assets.paint(painter, QRectF(QPointF(0.0, 0.0), QSizeF(size)), surface);
+    painter.end();
+    check(painted, "surface painted");
+    return image;
+}
+
+QImage renderFrame(const xerotop::ThemeAssets &assets, const xerotop::ThemeSurface &surface,
+                   const QSize &size, int frame) {
+    QImage image(size, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    const bool painted =
+        assets.paintFrame(painter, QRectF(QPointF(0.0, 0.0), QSizeF(size)), surface, frame);
+    painter.end();
+    check(painted, "sprite frame painted");
+    return image;
+}
+
+void testThemeAssets() {
+    QTemporaryDir dir;
+    check(dir.isValid(), "temporary theme pack directory");
+    if (!dir.isValid())
+        return;
+    QDir root(dir.path());
+    check(root.mkpath(QStringLiteral("pack/assets")), "theme pack asset directory");
+    const QString packPath = root.filePath(QStringLiteral("pack"));
+    const QString assetsPath = packPath + QStringLiteral("/assets");
+
+    // 9-slice: fixed, distinct corners and a stretched, distinct centre.
+    QImage sliced(12, 12, QImage::Format_ARGB32_Premultiplied);
+    sliced.fill(Qt::transparent);
+    {
+        QPainter painter(&sliced);
+        painter.fillRect(QRect(0, 0, 4, 4), QColor(0, 0, 255));
+        painter.fillRect(QRect(8, 0, 4, 4), QColor(0, 255, 0));
+        painter.fillRect(QRect(4, 4, 4, 4), QColor(255, 0, 0));
+    }
+    check(sliced.save(assetsPath + QStringLiteral("/panel.png"), "PNG"), "save 9-slice image");
+
+    // Tile: 4 px red/blue stripes.
+    QImage tiled(4, 4, QImage::Format_ARGB32_Premultiplied);
+    tiled.fill(QColor(0, 0, 255));
+    {
+        QPainter painter(&tiled);
+        painter.fillRect(QRect(0, 0, 2, 4), QColor(255, 0, 0));
+    }
+    check(tiled.save(assetsPath + QStringLiteral("/tile.png"), "PNG"), "save tile image");
+
+    // A single white pixel-ish image for tint/opacity.
+    QImage white(4, 4, QImage::Format_ARGB32_Premultiplied);
+    white.fill(Qt::white);
+    check(white.save(assetsPath + QStringLiteral("/white.png"), "PNG"), "save tint image");
+
+    // Four sprite frames: green, blue, red, yellow.
+    QImage sprites(32, 4, QImage::Format_ARGB32_Premultiplied);
+    sprites.fill(Qt::transparent);
+    {
+        QPainter painter(&sprites);
+        painter.fillRect(QRect(0, 0, 8, 4), QColor(0, 255, 0));
+        painter.fillRect(QRect(8, 0, 8, 4), QColor(0, 0, 255));
+        painter.fillRect(QRect(16, 0, 8, 4), QColor(255, 0, 0));
+        painter.fillRect(QRect(24, 0, 8, 4), QColor(255, 255, 0));
+    }
+    check(sprites.save(assetsPath + QStringLiteral("/krell.png"), "PNG"), "save sprite sheet");
+
+    xerotop::Theme theme = xerotop::defaultTheme();
+    theme.assetDir = packPath.toStdString();
+    xerotop::ThemeAssets assets;
+    assets.setTheme(theme);
+
+    const xerotop::ThemeSurface panel{
+        .image = "assets/panel.png",
+        .mode = xerotop::SurfaceMode::NineSlice,
+        .slice = 4,
+    };
+    check(assets.has(panel), "nine-slice surface loads");
+    const QImage nine = renderSurface(assets, panel, QSize(40, 40));
+    const QColor topLeft = pixel(nine, 0, 0);
+    const QColor topRight = pixel(nine, 39, 0);
+    const QColor centre = pixel(nine, 20, 20);
+    check(topLeft.blue() > 200 && topLeft.red() < 30, "9-slice top-left corner is fixed");
+    check(topRight.green() > 200 && topRight.red() < 30, "9-slice top-right corner is fixed");
+    check(centre.red() > 200 && centre.blue() < 30, "9-slice centre stretches");
+
+    const xerotop::ThemeSurface tile{
+        .image = "assets/tile.png",
+        .mode = xerotop::SurfaceMode::Tile,
+    };
+    const QImage tiledImage = renderSurface(assets, tile, QSize(16, 16));
+    check(pixel(tiledImage, 0, 0).red() > 200, "tile repeats from the target origin");
+    check(pixel(tiledImage, 4, 0).red() > 200, "tile period matches the image width");
+    check(pixel(tiledImage, 3, 0).blue() > 200, "tile preserves the source pixels");
+
+    const xerotop::ThemeSurface stretch{
+        .image = "assets/tile.png",
+        .mode = xerotop::SurfaceMode::Stretch,
+    };
+    const QImage stretched = renderSurface(assets, stretch, QSize(16, 16));
+    check(pixel(stretched, 1, 0).red() > 200, "stretch fills the left side");
+    check(pixel(stretched, 14, 0).blue() > 200, "stretch fills the right side");
+
+    const xerotop::ThemeSurface tinted{
+        .image = "assets/white.png",
+        .mode = xerotop::SurfaceMode::Stretch,
+        .tint = "#ff0000",
+        .tintOpacity = 1.0,
+    };
+    const QImage tint = renderSurface(assets, tinted, QSize(8, 8));
+    check(pixel(tint, 4, 4).red() > 200 && pixel(tint, 4, 4).green() < 30,
+          "surface tint recolours the image");
+
+    const xerotop::ThemeSurface faded{
+        .image = "assets/white.png",
+        .mode = xerotop::SurfaceMode::Stretch,
+        .opacity = 0.5,
+    };
+    const QImage fade = renderSurface(assets, faded, QSize(8, 8));
+    const int alpha = pixel(fade, 4, 4).alpha();
+    check(alpha > 100 && alpha < 155, "surface opacity is applied");
+
+    const xerotop::ThemeSurface spritesSurface{
+        .image = "assets/krell.png",
+        .mode = xerotop::SurfaceMode::Stretch,
+        .frames = 4,
+    };
+    const QImage frame = renderFrame(assets, spritesSurface, QSize(20, 8), 2);
+    check(pixel(frame, 10, 4).red() > 200 && pixel(frame, 10, 4).green() < 30,
+          "sprite frame follows the value");
+
+    const xerotop::ThemeSurface missing{.image = "assets/nope.png"};
+    check(!assets.has(missing), "missing asset fails closed");
+    QImage none(8, 8, QImage::Format_ARGB32_Premultiplied);
+    none.fill(Qt::transparent);
+    QPainter nonePainter(&none);
+    check(!assets.paint(nonePainter, QRectF(0, 0, 8, 8), missing),
+          "missing asset reports no paint");
+    nonePainter.end();
+
+    // A file outside the pack is not reachable with `..`.
+    check(white.save(root.filePath(QStringLiteral("outside.png")), "PNG"), "save outside image");
+    const xerotop::ThemeSurface outside{.image = "../outside.png"};
+    check(!assets.has(outside), "parent traversal is rejected");
+
+    // A symlink inside the pack that points outside is also rejected.
+    std::error_code error;
+    std::filesystem::create_symlink(root.filePath(QStringLiteral("outside.png")).toStdString(),
+                                    root.filePath(QStringLiteral("assets/link.png")).toStdString(),
+                                    error);
+    if (!error) {
+        const xerotop::ThemeSurface link{.image = "assets/link.png"};
+        check(!assets.has(link), "symlink escaping the pack is rejected");
+    }
 }
 
 xerotop::Theme themedTheme() {
@@ -148,6 +313,80 @@ void testMeterStyles() {
     check(coresGlossy != coresFlat, "cores meter honours the meter style");
 }
 
+void testSurfaceWiring() {
+    QTemporaryDir dir;
+    check(dir.isValid(), "surface wiring directory");
+    if (!dir.isValid())
+        return;
+    QDir root(dir.path());
+    check(root.mkpath(QStringLiteral("pack/assets")), "surface wiring asset directory");
+    const QString packPath = root.filePath(QStringLiteral("pack"));
+
+    QImage solid(8, 8, QImage::Format_ARGB32_Premultiplied);
+    solid.fill(QColor(0, 128, 128));
+    check(solid.save(packPath + QStringLiteral("/assets/solid.png"), "PNG"),
+          "save surface wiring image");
+
+    xerotop::Theme theme = xerotop::defaultTheme();
+    theme.assetDir = packPath.toStdString();
+    theme.graphBackground = "#ff0000";
+    theme.graphBackgroundOpacity = 1.0;
+    theme.meter.track = "#ff0000";
+    theme.meter.trackOpacity = 1.0;
+    const xerotop::ThemeSurface stretch{
+        .image = "assets/solid.png",
+        .mode = xerotop::SurfaceMode::Stretch,
+    };
+    theme.surfaces.chart = stretch;
+    theme.surfaces.panel = stretch;
+    theme.surfaces.meterTrack = stretch;
+    xerotop::ThemeAssets assets;
+    assets.setTheme(theme);
+
+    // Chart background prefers the pack image over the palette background.
+    xerotop::Graph graph(40, xerotop::GraphScale::Fixed, 1.0,
+                         {{xerotop::rgbaFromHex("#ffffff", 1.0), false}}, 1.0, false, 0.0,
+                         0.0, Qt::black);
+    graph.resize(60, 40);
+    graph.setThemeAssets(&assets);
+    graph.setThemeStyle(theme);
+    const QColor chart = pixel(render(graph), 30, 20);
+    check(chart.green() > 80 && chart.blue() > 80 && chart.red() < 40,
+          "graph paints the theme chart surface");
+
+    // Without assets the chart falls back to the palette background.
+    xerotop::ThemeAssets none;
+    graph.setThemeAssets(&none);
+    const QColor fallback = pixel(render(graph), 30, 20);
+    check(fallback.red() > 200, "graph falls back without a pack");
+
+    // Meter track: the image wins over the theme track colour.
+    xerotop::BarMeter meter(8, 100.0, xerotop::rgbaFromHex("#00ff00", 1.0));
+    meter.resize(80, 8);
+    meter.setValue(0.0);
+    meter.setThemeAssets(&assets);
+    meter.setThemeStyle(theme);
+    const QColor track = pixel(render(meter), 40, 4);
+    check(track.green() > 80 && track.blue() > 80 && track.red() < 40,
+          "meter paints the theme track surface");
+    meter.setThemeAssets(&none);
+    const QColor trackFallback = pixel(render(meter), 40, 4);
+    check(trackFallback.red() > 200 && trackFallback.green() < 40,
+          "meter track falls back to the theme colour");
+
+    // Panel surface sits behind the panel contents.
+    auto *panel = xerotop::panelBox();
+    panel->resize(40, 40);
+    panel->setTheme(theme, &assets);
+    const QColor panelPixel = pixel(render(*panel), 20, 20);
+    check(panelPixel.green() > 80 && panelPixel.blue() > 80 && panelPixel.red() < 40,
+          "panel paints the theme panel surface");
+    panel->setTheme(theme, &none);
+    const QColor barePanel = pixel(render(*panel), 20, 20);
+    check(barePanel != panelPixel, "panel falls back to no surface");
+    delete panel;
+}
+
 void testPanelMetrics() {
     const xerotop::Theme defaults = xerotop::defaultTheme();
     QWidget *box = xerotop::panelBox();
@@ -245,6 +484,20 @@ void testLiveRestyle() {
     }
     check(panels > 0, "panel boxes exist on the bar");
     check(paddingApplied, "theme restyle changes panel padding/spacing");
+
+    // Adding a pack surface is also a restyle, not a rebuild.
+    xerotop::Theme surfaced = styled;
+    surfaced.surfaces.chart =
+        xerotop::ThemeSurface{.image = "assets/chart.png",
+                              .mode = xerotop::SurfaceMode::Tile};
+    const xerotop::ApplyResult surfaceResult = controller.apply(config, surfaced);
+    check(surfaceResult.ok, "surface-only theme edit applies");
+    check(surfaceResult.needs.restyle && !surfaceResult.needs.full,
+          "surface-only theme edit is a restyle, not a rebuild");
+    bool surfaceHistoryKept = true;
+    for (qsizetype i = 0; i < graphs.size(); ++i)
+        surfaceHistoryKept = surfaceHistoryKept && graphs[i]->sampleCount() == counts[i];
+    check(surfaceHistoryKept, "surface restyle keeps chart history");
 }
 
 } // namespace
@@ -254,7 +507,9 @@ int main(int argc, char **argv) {
 
     testGraphGrid();
     testMeterStyles();
+    testSurfaceWiring();
     testPanelMetrics();
+    testThemeAssets();
     testLiveRestyle();
 
     if (failures == 0)

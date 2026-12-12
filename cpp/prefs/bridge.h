@@ -67,9 +67,12 @@ std::string defaultPanelText(std::string_view kind);
 LoadedConfig readConfigText();
 std::string loadConfigText();
 PrefsSaveResult saveConfigFile(std::string_view originalToml, std::string_view editedToml);
-PrefsSaveResult saveThemeFile(std::string_view name, std::string_view themeToml);
+PrefsSaveResult saveThemeFile(std::string_view name, std::string_view themeToml,
+                              std::string_view sourceName = {});
 PrefsSaveResult saveThemeWithPanels(std::string_view configToml, std::string_view themeToml,
-                                    std::string_view name);
+                                    std::string_view name, std::string_view sourceName = {});
+/// True when the named theme is a pack with image surfaces (read-only in prefs).
+bool themeHasSurfaces(std::string_view name);
 std::vector<std::string> themeNamesList();
 std::string resolveThemeToml(std::string_view name);
 ThemeSelection selectThemeBundle(std::string_view name);

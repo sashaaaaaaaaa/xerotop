@@ -11,6 +11,7 @@
 #include <QApplication>
 
 #include "bar_controller.h"
+#include "bridge.h"
 #include "config.h"
 #include "prefs_window.h"
 #include "theme.h"
@@ -103,6 +104,80 @@ int main(int argc, char **argv) {
     CHECK(!rejected.ok);
     CHECK(rejected.error.find("stale") != std::string::npos);
     CHECK_EQ(controller.revision(), revision);
+
+    // ---- theme packs ------------------------------------------------------
+    const std::filesystem::path pack = themesDir() / "testpack";
+    std::filesystem::create_directories(pack / "assets", error);
+    {
+        std::ofstream image(pack / "assets" / "panel.png", std::ios::binary | std::ios::trunc);
+        image << "not decoded by the save path";
+    }
+    {
+        std::ofstream out(pack / "theme.toml", std::ios::trunc);
+        out << "background = \"#101014\"\n"
+               "green = \"#00ff00\"\n"
+               "[surfaces.panel]\n"
+               "image = \"assets/panel.png\"\n"
+               "mode = \"nine-slice\"\n"
+               "slice = 4\n";
+    }
+
+    CHECK(themeHasSurfaces("testpack"));
+    CHECK(!themeHasSurfaces("nyz"));
+    const Theme packTheme = resolveTheme("testpack");
+    CHECK(packTheme.surfaces.panel.has_value());
+    CHECK_EQ(packTheme.assetDir, pack.lexically_normal().string());
+
+    const std::string packToml = resolveThemeToml("testpack");
+    CHECK(packToml.find("[surfaces.panel]") != std::string::npos);
+    const ThemeSelection selection = selectThemeBundle("testpack");
+    CHECK(selection.themeToml.find("[surfaces.panel]") != std::string::npos);
+    CHECK(selection.patchToml.find("testpack") != std::string::npos);
+
+    // Selecting a pack through prefs keeps its asset directory on the live
+    // theme (the directory is not serialized in theme.toml).
+    window.selectTheme(QStringLiteral("testpack"));
+    window.applyNow();
+    CHECK_EQ(controller.config().theme, std::string("testpack"));
+    CHECK_EQ(controller.theme().assetDir, pack.lexically_normal().string());
+    CHECK(controller.theme().surfaces.panel.has_value());
+
+    // Saving the active pack writes its theme.toml in place.
+    const PrefsSaveResult savedPack = saveThemeFile("testpack", packToml, "testpack");
+    CHECK(savedPack.ok);
+    CHECK_EQ(savedPack.path, (pack / "theme.toml").string());
+    CHECK(readFile(pack / "theme.toml").find("[surfaces.panel]") != std::string::npos);
+
+    // "Save as" copies the referenced assets into the new pack directory.
+    const PrefsSaveResult copied = saveThemeFile("copiedpack", packToml, "testpack");
+    CHECK(copied.ok);
+    CHECK(std::filesystem::exists(themesDir() / "copiedpack" / "theme.toml"));
+    CHECK(std::filesystem::exists(themesDir() / "copiedpack" / "assets" / "panel.png"));
+    const Theme copiedTheme = resolveTheme("copiedpack");
+    CHECK(copiedTheme.surfaces.panel.has_value());
+    if (copiedTheme.surfaces.panel)
+        CHECK_EQ(copiedTheme.surfaces.panel->image, std::string("assets/panel.png"));
+
+    // A source pack whose asset is a symlink escaping the pack is not copied.
+    const std::filesystem::path outside = root / "outside.png";
+    {
+        std::ofstream out(outside, std::ios::binary | std::ios::trunc);
+        out << "outside";
+    }
+    const std::filesystem::path linkPack = themesDir() / "linkpack";
+    std::filesystem::create_directories(linkPack / "assets", error);
+    error.clear();
+    std::filesystem::create_symlink(outside, linkPack / "assets" / "panel.png", error);
+    if (!error) {
+        {
+            std::ofstream out(linkPack / "theme.toml", std::ios::trunc);
+            out << "[surfaces.panel]\nimage = \"assets/panel.png\"\n";
+        }
+        const PrefsSaveResult refused =
+            saveThemeFile("linkcopy", resolveThemeToml("linkpack"), "linkpack");
+        CHECK(!refused.ok);
+        CHECK(!std::filesystem::exists(themesDir() / "linkcopy" / "assets" / "panel.png"));
+    }
 
     std::filesystem::remove_all(root, error);
 

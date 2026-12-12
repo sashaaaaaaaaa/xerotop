@@ -7,6 +7,9 @@
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QRectF>
+
+#include "../theme_assets.h"
 
 namespace xerotop {
 namespace {
@@ -82,6 +85,7 @@ void Graph::setThemeStyle(const Theme &theme) {
     m_gridWidth = std::max(1, theme.metrics.chartGridWidth);
     m_lineWidth = std::max(1, theme.graph.lineWidth);
     m_fillOpacity = std::clamp(theme.graph.fillOpacity, 0.0, 1.0);
+    m_chartSurface = theme.surfaces.chart;
     if (m_followThemeHeight) {
         const int height = std::max(1, theme.metrics.chartHeight);
         if (minimumHeight() != height)
@@ -89,6 +93,8 @@ void Graph::setThemeStyle(const Theme &theme) {
     }
     update();
 }
+
+void Graph::setThemeAssets(ThemeAssets *assets) { m_assets = assets; }
 
 std::size_t Graph::sampleCount() const {
     std::size_t count = 0;
@@ -117,7 +123,11 @@ void Graph::push(const std::vector<double> &values) {
 void Graph::paintEvent(QPaintEvent *) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.fillRect(rect(), m_background);
+    bool themedBackground = false;
+    if (m_assets && m_chartSurface)
+        themedBackground = m_assets->paint(painter, QRectF(rect()), *m_chartSurface);
+    if (!themedBackground)
+        painter.fillRect(rect(), m_background);
 
     const double chartWidth = this->width();
     const double chartHeight = this->height();
@@ -253,8 +263,12 @@ void BarMeter::setThemeStyle(const Theme &theme) {
     m_style = theme.meter.style;
     m_track = trackColor(theme.meter);
     m_indicator = indicatorColor(theme.meter, m_color);
+    m_trackSurface = theme.surfaces.meterTrack;
+    m_indicatorSurface = theme.surfaces.meterIndicator;
     update();
 }
+
+void BarMeter::setThemeAssets(ThemeAssets *assets) { m_assets = assets; }
 
 void BarMeter::setMeterHeight(int height) {
     const int value = std::max(1, height);
@@ -267,7 +281,11 @@ void BarMeter::paintEvent(QPaintEvent *) {
     painter.setRenderHint(QPainter::Antialiasing, true);
 
     const QRectF rect(0.0, 0.0, width(), height());
-    painter.fillPath(roundedRect(rect, height() / 2.0), m_track);
+    bool themedTrack = false;
+    if (m_assets && m_trackSurface)
+        themedTrack = m_assets->paint(painter, rect, *m_trackSurface);
+    if (!themedTrack)
+        painter.fillPath(roundedRect(rect, height() / 2.0), m_track);
 
     const double fraction = std::clamp(m_value / m_max, 0.0, 1.0);
     const double fillWidth = width() * fraction;
@@ -277,6 +295,13 @@ void BarMeter::paintEvent(QPaintEvent *) {
     const QColor base = m_indicator.isValid() ? m_indicator : toColor(m_color);
     const QRectF fillRect(0.0, 0.0, fillWidth, height());
     const double radius = height() / 2.0;
+
+    if (m_assets && m_indicatorSurface) {
+        const int frames = std::max(1, m_indicatorSurface->frames);
+        const int frame = std::min(frames - 1, static_cast<int>(fraction * frames));
+        if (m_assets->paintFrame(painter, fillRect, *m_indicatorSurface, frame))
+            return;
+    }
 
     switch (m_style) {
     case MeterStyle::Glossy: {

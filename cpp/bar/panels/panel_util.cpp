@@ -5,8 +5,14 @@
 #include <QEvent>
 #include <QFontMetrics>
 #include <QHBoxLayout>
+#include <QPainter>
+#include <QPaintEvent>
+#include <QRectF>
 #include <QResizeEvent>
 #include <QVBoxLayout>
+
+#include "../theme_assets.h"
+#include "panel.h"
 
 namespace xerotop {
 
@@ -53,13 +59,43 @@ void ElidedLabel::updateElision() {
     setToolTip(m_full);
 }
 
-QWidget *panelBox(const ThemeMetrics &metrics) {
-    auto *box = new QWidget;
+PanelFrame::PanelFrame(QWidget *parent) : QWidget(parent) {}
+
+void PanelFrame::setTheme(const Theme &theme, ThemeAssets *assets) {
+    m_assets = assets;
+    m_surface = theme.surfaces.panel;
+    m_border = std::max(0, theme.metrics.panelBorder);
+    m_borderColor = QColor(QString::fromStdString(normalizeHex(theme.muted)));
+    m_borderColor.setAlphaF(0.5);
+    update();
+}
+
+void PanelFrame::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    if (m_assets && m_surface)
+        m_assets->paint(painter, QRectF(rect()), *m_surface);
+    if (m_border > 0) {
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(m_borderColor, m_border));
+        const qreal inset = m_border / 2.0;
+        painter.drawRect(QRectF(rect()).adjusted(inset, inset, -inset, -inset));
+    }
+}
+
+PanelFrame *panelBox(const ThemeMetrics &metrics) {
+    auto *box = new PanelFrame;
     box->setProperty("role", "panel");
     auto *layout = new QVBoxLayout(box);
     layout->setContentsMargins(std::max(0, metrics.panelPadding), 0,
                                std::max(0, metrics.panelPadding), 0);
     layout->setSpacing(std::max(0, metrics.panelSpacing));
+    return box;
+}
+
+PanelFrame *panelBox(const PanelContext &context) {
+    PanelFrame *box = panelBox(context.theme.metrics);
+    box->setTheme(context.theme, context.assets);
     return box;
 }
 

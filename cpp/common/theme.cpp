@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
+#include <vector>
 
 #include "toml_util.h"
 
@@ -32,7 +36,91 @@ int hexDigit(char c) {
     return -1;
 }
 
+/// Reject pathological theme files before parsing them.
+constexpr std::uintmax_t maxThemeFileBytes = 256 * 1024;
+
+std::filesystem::path dataHome() {
+    if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg)
+        return std::filesystem::path(xdg);
+    if (const char *home = std::getenv("HOME"); home && *home)
+        return std::filesystem::path(home) / ".local" / "share";
+    return {};
+}
+
+/// Theme search roots, most specific first. The config directory is first,
+/// then the XDG data dirs, so a user pack always shadows a system pack.
+std::vector<std::filesystem::path> themeRoots() {
+    std::vector<std::filesystem::path> roots;
+    roots.push_back(themesDir());
+
+    std::vector<std::filesystem::path> dataDirs;
+    if (const std::filesystem::path home = dataHome(); !home.empty())
+        dataDirs.push_back(home);
+    std::string dirs = "/usr/local/share:/usr/share";
+    if (const char *xdg = std::getenv("XDG_DATA_DIRS"); xdg && *xdg)
+        dirs = xdg;
+    std::string item;
+    std::istringstream stream(dirs);
+    while (std::getline(stream, item, ':')) {
+        if (item.empty())
+            continue;
+        dataDirs.emplace_back(item);
+    }
+    for (const std::filesystem::path &dir : dataDirs)
+        roots.push_back(dir / "xerotop-qt" / "themes");
+    return roots;
+}
+
+struct ThemeCandidate {
+    std::filesystem::path file;
+    std::filesystem::path assetDir;
+};
+
+/// Flat `<root>/<name>.toml`, then a packed `<root>/<name>/theme.toml`.
+std::vector<ThemeCandidate> themeCandidates(std::string_view name) {
+    std::vector<ThemeCandidate> candidates;
+    for (const std::filesystem::path &root : themeRoots()) {
+        std::error_code error;
+        const std::filesystem::path flat = root / (std::string(name) + ".toml");
+        if (std::filesystem::is_regular_file(flat, error))
+            candidates.push_back({flat, {}});
+        const std::filesystem::path pack = root / std::string(name) / "theme.toml";
+        if (std::filesystem::is_regular_file(pack, error))
+            candidates.push_back({pack, pack.parent_path()});
+    }
+    return candidates;
+}
+
+std::optional<std::string> readThemeFile(const std::filesystem::path &file) {
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(file, error);
+    if (error || size > maxThemeFileBytes)
+        return std::nullopt;
+    std::ifstream input(file, std::ios::binary);
+    if (!input)
+        return std::nullopt;
+    std::ostringstream buffer;
+    buffer << input.rdbuf();
+    return buffer.str();
+}
+
 } // namespace
+
+/// A surface image path must stay inside the pack directory. The asset layer
+/// repeats this check after resolving symlinks; do the cheap textual reject
+/// here so a bad theme fails during parsing rather than painting.
+bool isSafeThemeAssetPath(std::string_view image) {
+    if (image.empty())
+        return false;
+    const std::filesystem::path path{std::string(image)};
+    if (path.is_absolute())
+        return false;
+    for (const std::filesystem::path &part : path) {
+        if (part == "..")
+            return false;
+    }
+    return true;
+}
 
 const std::array<ColorField, 11> COLOR_FIELDS = {{
     {"background", "Background", false},
@@ -159,6 +247,22 @@ std::string_view meterStyleToToml(MeterStyle style) {
     return "glossy";
 }
 
+std::optional<SurfaceMode> surfaceModeFromToml(std::string_view text) {
+    if (text == "tile") return SurfaceMode::Tile;
+    if (text == "stretch") return SurfaceMode::Stretch;
+    if (text == "nine-slice") return SurfaceMode::NineSlice;
+    return std::nullopt;
+}
+
+std::string_view surfaceModeToToml(SurfaceMode mode) {
+    switch (mode) {
+    case SurfaceMode::Tile: return "tile";
+    case SurfaceMode::Stretch: return "stretch";
+    case SurfaceMode::NineSlice: return "nine-slice";
+    }
+    return "nine-slice";
+}
+
 std::vector<std::string> embeddedThemeNames() {
     std::vector<std::string> names;
     names.reserve(embeddedThemes().size());
@@ -179,22 +283,31 @@ bool isValidThemeName(std::string_view name) {
 
 std::vector<std::string> listThemeNames() {
     std::vector<std::string> names{"default"};
-    std::error_code error;
-    const std::filesystem::path dir = themesDir();
-    if (std::filesystem::is_directory(dir, error)) {
-        std::vector<std::string> found;
-        for (const auto &entry : std::filesystem::directory_iterator(dir, error)) {
-            if (!entry.is_regular_file())
-                continue;
-            if (entry.path().extension() != ".toml")
-                continue;
-            std::string stem = entry.path().stem().string();
-            if (stem != "default")
-                found.push_back(std::move(stem));
+    std::vector<std::string> found;
+    for (const std::filesystem::path &root : themeRoots()) {
+        std::error_code error;
+        if (!std::filesystem::is_directory(root, error))
+            continue;
+        for (const auto &entry : std::filesystem::directory_iterator(root, error)) {
+            if (entry.is_regular_file(error)) {
+                if (entry.path().extension() != ".toml")
+                    continue;
+                const std::string stem = entry.path().stem().string();
+                if (stem != "default" && isValidThemeName(stem))
+                    found.push_back(stem);
+            } else if (entry.is_directory(error)) {
+                const std::string name = entry.path().filename().string();
+                if (name == "default" || !isValidThemeName(name))
+                    continue;
+                if (std::filesystem::is_regular_file(entry.path() / "theme.toml", error))
+                    found.push_back(name);
+            }
         }
-        std::sort(found.begin(), found.end());
-        names.insert(names.end(), found.begin(), found.end());
     }
+    std::sort(found.begin(), found.end());
+    found.erase(std::unique(found.begin(), found.end()), found.end());
+    names.insert(names.end(), found.begin(), found.end());
+
     for (std::string &name : embeddedThemeNames()) {
         if (std::find(names.begin(), names.end(), name) == names.end())
             names.push_back(std::move(name));
@@ -210,17 +323,23 @@ Theme resolveTheme(std::string_view name) {
         return defaultTheme();
     }
 
-    // 1. Filesystem override.
-    std::ifstream input(themesDir() / (requested + ".toml"), std::ios::binary);
-    if (input) {
-        std::ostringstream buffer;
-        buffer << input.rdbuf();
+    // 1. Config-dir themes, then XDG data dirs: flat file and pack per root.
+    for (const ThemeCandidate &candidate : themeCandidates(requested)) {
+        const std::optional<std::string> text = readThemeFile(candidate.file);
+        if (!text) {
+            std::fprintf(stderr, "xerotop-qt: theme '%s' at %s is unreadable or too large\n",
+                         requested.c_str(), candidate.file.c_str());
+            continue;
+        }
         Diagnostics diagnostics;
-        Theme theme = parseThemeText(buffer.str(), &diagnostics, true);
-        if (diagnostics.ok())
-            return theme;
-        std::fprintf(stderr, "xerotop-qt: theme '%s' in themes dir parse error; trying embedded\n",
-                     requested.c_str());
+        Theme theme = parseThemeText(*text, &diagnostics, true);
+        if (!diagnostics.ok()) {
+            std::fprintf(stderr, "xerotop-qt: theme '%s' at %s parse error\n", requested.c_str(),
+                         candidate.file.c_str());
+            continue;
+        }
+        theme.assetDir = candidate.assetDir.string();
+        return theme;
     }
 
     // 2. Embedded preset.
@@ -297,6 +416,41 @@ Theme parseTheme(const toml::table &root, Diagnostics *diagnostics, bool strict)
         theme.meter.trackOpacity =
             m.number("track_opacity", theme.meter.trackOpacity);
         theme.meter.indicator = m.string("indicator", theme.meter.indicator);
+    }
+
+    if (const toml::table *surfaces = r.section("surfaces")) {
+        const Reader surfaceRoot(*surfaces, diagnostics, "surfaces", strict);
+        const auto parseSurface = [&](std::string_view key) -> std::optional<ThemeSurface> {
+            const std::string prefix = "surfaces." + std::string(key);
+            const toml::table *table = surfaceRoot.section(key);
+            if (!table)
+                return std::nullopt;
+            Reader sr(*table, diagnostics, prefix, strict);
+            ThemeSurface surface;
+            surface.image = sr.string("image");
+            if (surface.image.empty())
+                return std::nullopt;
+            if (!isSafeThemeAssetPath(surface.image)) {
+                if (strict && diagnostics)
+                    diagnostics->add(prefix + ".image: must be a relative path inside the theme "
+                                                   "pack");
+                return std::nullopt;
+            }
+            surface.mode = sr.enumeration("mode", surface.mode, surfaceModeFromToml);
+            surface.slice = std::max(0, sr.intValue("slice", surface.slice));
+            surface.opacity =
+                std::clamp(sr.number("opacity", surface.opacity), 0.0, 1.0);
+            surface.tint = sr.string("tint", surface.tint);
+            surface.tintOpacity =
+                std::clamp(sr.number("tint_opacity", surface.tintOpacity), 0.0, 1.0);
+            surface.frames = std::max(1, sr.intValue("frames", surface.frames));
+            return surface;
+        };
+        theme.surfaces.bar = parseSurface("bar");
+        theme.surfaces.panel = parseSurface("panel");
+        theme.surfaces.chart = parseSurface("chart");
+        theme.surfaces.meterTrack = parseSurface("meter_track");
+        theme.surfaces.meterIndicator = parseSurface("meter_indicator");
     }
 
     if (const toml::array *items = r.array("sensors")) {
@@ -401,6 +555,38 @@ toml::table toToml(const Theme &theme) {
         meter.insert("track_opacity", theme.meter.trackOpacity);
         meter.insert("indicator", theme.meter.indicator);
         table.insert("meter", std::move(meter));
+    }
+
+    if (theme.surfaces.hasAny()) {
+        const auto surfaceTable = [](const ThemeSurface &surface) {
+            toml::table out;
+            out.insert("image", surface.image);
+            if (surface.mode != SurfaceMode::NineSlice)
+                out.insert("mode", std::string(surfaceModeToToml(surface.mode)));
+            if (surface.slice != 4)
+                out.insert("slice", surface.slice);
+            if (surface.opacity != 1.0)
+                out.insert("opacity", surface.opacity);
+            if (surface.tint != "#000000")
+                out.insert("tint", surface.tint);
+            if (surface.tintOpacity != 0.0)
+                out.insert("tint_opacity", surface.tintOpacity);
+            if (surface.frames != 1)
+                out.insert("frames", surface.frames);
+            return out;
+        };
+        toml::table surfaces;
+        if (theme.surfaces.bar)
+            surfaces.insert("bar", surfaceTable(*theme.surfaces.bar));
+        if (theme.surfaces.panel)
+            surfaces.insert("panel", surfaceTable(*theme.surfaces.panel));
+        if (theme.surfaces.chart)
+            surfaces.insert("chart", surfaceTable(*theme.surfaces.chart));
+        if (theme.surfaces.meterTrack)
+            surfaces.insert("meter_track", surfaceTable(*theme.surfaces.meterTrack));
+        if (theme.surfaces.meterIndicator)
+            surfaces.insert("meter_indicator", surfaceTable(*theme.surfaces.meterIndicator));
+        table.insert("surfaces", std::move(surfaces));
     }
 
     if (theme.sensors) {

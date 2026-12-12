@@ -402,6 +402,164 @@ indicator = "#aabbcc"
     CHECK(defaultsText.find("[meter]") == std::string::npos);
 }
 
+void testThemeSurfaces() {
+    const Theme defaults = defaultTheme();
+    CHECK(!defaults.surfaces.hasAny());
+    CHECK(toTomlText(defaults).find("[surfaces") == std::string::npos);
+
+    const std::string text = R"(
+[surfaces.bar]
+image = "assets/bar.png"
+mode = "tile"
+opacity = 0.8
+[surfaces.panel]
+image = "assets/panel.png"
+mode = "nine-slice"
+slice = 6
+tint = "#112233"
+tint_opacity = 0.2
+[surfaces.chart]
+image = "assets/chart.png"
+mode = "stretch"
+[surfaces.meter_track]
+image = "assets/track.png"
+[surfaces.meter_indicator]
+image = "assets/krell.png"
+mode = "stretch"
+frames = 32
+)";
+    Diagnostics diagnostics;
+    const Theme parsed = parseThemeText(text, &diagnostics, true);
+    CHECK(diagnostics.ok());
+    CHECK(parsed.surfaces.bar.has_value());
+    CHECK(parsed.surfaces.panel.has_value());
+    CHECK(parsed.surfaces.chart.has_value());
+    CHECK(parsed.surfaces.meterTrack.has_value());
+    CHECK(parsed.surfaces.meterIndicator.has_value());
+    if (parsed.surfaces.bar) {
+        CHECK_EQ(parsed.surfaces.bar->image, std::string("assets/bar.png"));
+        CHECK(parsed.surfaces.bar->mode == SurfaceMode::Tile);
+        CHECK(std::abs(parsed.surfaces.bar->opacity - 0.8) < 1e-9);
+    }
+    if (parsed.surfaces.panel) {
+        CHECK(parsed.surfaces.panel->mode == SurfaceMode::NineSlice);
+        CHECK_EQ(parsed.surfaces.panel->slice, 6);
+        CHECK_EQ(parsed.surfaces.panel->tint, std::string("#112233"));
+        CHECK(std::abs(parsed.surfaces.panel->tintOpacity - 0.2) < 1e-9);
+    }
+    if (parsed.surfaces.meterIndicator)
+        CHECK_EQ(parsed.surfaces.meterIndicator->frames, 32);
+
+    Diagnostics roundDiagnostics;
+    const Theme roundTripped = parseThemeText(toTomlText(parsed), &roundDiagnostics, true);
+    CHECK(roundDiagnostics.ok());
+    CHECK_EQ(roundTripped, parsed);
+    const std::string serialized = toTomlText(parsed);
+    CHECK(serialized.find("[surfaces.bar]") != std::string::npos);
+    CHECK(serialized.find("[surfaces.meter_indicator]") != std::string::npos);
+
+    Diagnostics unsafe;
+    const Theme rejected =
+        parseThemeText("[surfaces.bar]\nimage = \"../outside.png\"\n", &unsafe, true);
+    CHECK(!unsafe.ok());
+    CHECK(!rejected.surfaces.bar);
+    CHECK(!isSafeThemeAssetPath("/etc/passwd"));
+    CHECK(!isSafeThemeAssetPath("assets/../../etc/passwd"));
+    CHECK(isSafeThemeAssetPath("assets/bar.png"));
+
+    Diagnostics unknownMode;
+    parseThemeText("[surfaces.chart]\nimage = \"a.png\"\nmode = \"mirror\"\n", &unknownMode, true);
+    CHECK(!unknownMode.ok());
+}
+
+void testThemeDiscovery() {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const fs::path root = fs::temp_directory_path() / "xerotop-theme-discovery";
+    fs::remove_all(root, error);
+    const fs::path configRoot = root / "config";
+    const fs::path dataRoot = root / "data";
+    const fs::path userThemes = configRoot / "xerotop-qt" / "themes";
+    const fs::path systemThemes = dataRoot / "xerotop-qt" / "themes";
+
+    const auto writeTheme = [&error](const fs::path &path, std::string_view background) {
+        fs::create_directories(path.parent_path(), error);
+        std::ofstream out(path, std::ios::trunc);
+        out << "background = \"" << background << "\"\n";
+    };
+
+    fs::create_directories(userThemes / "userpack");
+    writeTheme(userThemes / "userpack" / "theme.toml", "#111111");
+    writeTheme(userThemes / "flat.toml", "#222222");
+    fs::create_directories(systemThemes / "syspack");
+    writeTheme(systemThemes / "syspack" / "theme.toml", "#333333");
+    // Same name at both scopes: the user flat file must shadow the system pack.
+    fs::create_directories(systemThemes / "flat");
+    writeTheme(systemThemes / "flat" / "theme.toml", "#444444");
+    writeTheme(userThemes / "huge.toml",
+               "#555555"); // replaced with an oversized file below
+    {
+        std::ofstream out(userThemes / "huge.toml", std::ios::trunc);
+        out << "background = \"#555555\"\n#" << std::string(300 * 1024, 'x') << '\n';
+    }
+
+    const auto savedConfig = std::getenv("XDG_CONFIG_HOME");
+    const auto savedData = std::getenv("XDG_DATA_HOME");
+    const auto savedDirs = std::getenv("XDG_DATA_DIRS");
+    const std::string oldConfig = savedConfig ? savedConfig : "";
+    const std::string oldData = savedData ? savedData : "";
+    const std::string oldDirs = savedDirs ? savedDirs : "";
+    const bool hadConfig = savedConfig != nullptr;
+    const bool hadData = savedData != nullptr;
+    const bool hadDirs = savedDirs != nullptr;
+
+    setenv("XDG_CONFIG_HOME", configRoot.c_str(), 1);
+    setenv("XDG_DATA_HOME", dataRoot.c_str(), 1);
+    setenv("XDG_DATA_DIRS", (root / "empty").c_str(), 1);
+
+    const std::vector<std::string> names = listThemeNames();
+    const auto contains = [&names](std::string_view name) {
+        return std::find(names.begin(), names.end(), name) != names.end();
+    };
+    CHECK(contains("flat"));
+    CHECK(contains("userpack"));
+    CHECK(contains("syspack"));
+    CHECK(contains("huge"));
+
+    const Theme userPack = resolveTheme("userpack");
+    CHECK_EQ(userPack.background, std::string("#111111"));
+    CHECK_EQ(userPack.assetDir,
+             (userThemes / "userpack").lexically_normal().string());
+
+    const Theme systemPack = resolveTheme("syspack");
+    CHECK_EQ(systemPack.background, std::string("#333333"));
+    CHECK_EQ(systemPack.assetDir,
+             (systemThemes / "syspack").lexically_normal().string());
+
+    const Theme flat = resolveTheme("flat");
+    CHECK_EQ(flat.background, std::string("#222222"));
+    CHECK(flat.assetDir.empty());
+
+    // Over the size cap: do not parse, fall back to the built-in default.
+    const Theme huge = resolveTheme("huge");
+    CHECK_EQ(huge, defaultTheme());
+
+    if (hadConfig)
+        setenv("XDG_CONFIG_HOME", oldConfig.c_str(), 1);
+    else
+        unsetenv("XDG_CONFIG_HOME");
+    if (hadData)
+        setenv("XDG_DATA_HOME", oldData.c_str(), 1);
+    else
+        unsetenv("XDG_DATA_HOME");
+    if (hadDirs)
+        setenv("XDG_DATA_DIRS", oldDirs.c_str(), 1);
+    else
+        unsetenv("XDG_DATA_DIRS");
+
+    fs::remove_all(root, error);
+}
+
 void testPanelKindsAndHeader() {
     const auto &kinds = panelKinds();
     CHECK_EQ(kinds.size(), std::size_t(19));
@@ -494,6 +652,13 @@ void testTierClassification() {
     CHECK_EQ(classify([](Config &c, Theme &) { c.themeSwitch.autoSwitch = true; }),
              (Needs{.themeSync = true}));
     CHECK_EQ(classify([](Config &, Theme &t) { t.background = "#123456"; }),
+             (Needs{.restyle = true}));
+    CHECK_EQ(classify([](Config &, Theme &t) { t.metrics.chartHeight = 30; }),
+             (Needs{.restyle = true}));
+    CHECK_EQ(classify([](Config &, Theme &t) {
+                 t.surfaces.chart =
+                     ThemeSurface{.image = "assets/chart.png", .mode = SurfaceMode::Tile};
+             }),
              (Needs{.restyle = true}));
     CHECK_EQ(classify([](Config &, Theme &t) { t.fontFamily = "Other"; }),
              (Needs{.restyle = true}));
@@ -666,6 +831,8 @@ int main() {
     testEnumAndLengthParsing();
     testThemes();
     testThemeMetrics();
+    testThemeSurfaces();
+    testThemeDiscovery();
     testPanelKindsAndHeader();
     testSensors();
     testTierClassification();

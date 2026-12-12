@@ -271,6 +271,10 @@ void PrefsWindow::applyNow() {
             setStatus(tr("Apply failed: theme: %1").arg(qs(themeDiag.errors.front())));
             return;
         }
+        // A pack's relative image paths resolve against its directory, which is
+        // not part of the serialized theme document.
+        if (theme.assetDir.empty())
+            theme.assetDir = resolveTheme(config.theme).assetDir;
 
         const ApplyResult result =
             m_controller->apply(std::move(config), std::move(theme), m_rev);

@@ -13,6 +13,7 @@
 #include "bar_controller.h"
 #include "panels/panel.h"
 #include "scheduler.h"
+#include "theme_assets.h"
 
 class QBoxLayout;
 class QContextMenuEvent;
@@ -72,6 +73,8 @@ private:
     QBoxLayout *m_layout = nullptr;
     std::vector<Panel> m_panels;
     PanelScheduler m_scheduler;
+    /// Stable image-surface cache for the current theme pack.
+    ThemeAssets m_assets;
 
     // Spawned lazily on the first taskbar/tray panel and kept for the process
     // lifetime, so live rebuilds never create a second Wayland listener or

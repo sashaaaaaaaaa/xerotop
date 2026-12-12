@@ -737,7 +737,7 @@ QLabel *hostKernelLabel(const QString &text, FontSize font, TextColor color) {
 }
 
 std::optional<Panel> buildClock(const PanelConfig &config, const PanelContext &context, bool header) {
-    QWidget *box = panelBox(context.theme.metrics);
+    QWidget *box = panelBox(context);
 
     const Config &global = context.config;
     std::vector<HeaderButton> buttons = global.header.empty()

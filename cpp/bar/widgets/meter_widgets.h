@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <deque>
+#include <optional>
 #include <vector>
 
 #include <QColor>
@@ -15,6 +16,8 @@
 #include "theme.h"
 
 namespace xerotop {
+
+class ThemeAssets;
 
 enum class GraphScale {
     /// Fixed 0..max scale for meters that preserve an absolute ceiling.
@@ -51,6 +54,8 @@ public:
     /// follows the theme chart height (no per-panel `graph_height`), its fixed
     /// height is updated too. Data is never touched.
     void setThemeStyle(const Theme &theme);
+    /// Image-surface source; may be null (tests, flat themes).
+    void setThemeAssets(ThemeAssets *assets);
 
     /// Number of samples currently held in the longest series (tests use this
     /// to prove that a layout change preserved graph history).
@@ -81,6 +86,8 @@ private:
     double m_lineWidth = 1.0;
     double m_fillOpacity = 0.35;
     bool m_followThemeHeight = false;
+    ThemeAssets *m_assets = nullptr;
+    std::optional<ThemeSurface> m_chartSurface;
     QTimer m_timer;
 };
 
@@ -95,6 +102,8 @@ public:
 
     /// Apply the theme meter style, track colour and optional indicator colour.
     void setThemeStyle(const Theme &theme);
+    /// Image-surface source; may be null (tests, flat themes).
+    void setThemeAssets(ThemeAssets *assets);
     /// Update the level-bar height after a theme/config metrics change.
     void setMeterHeight(int height);
 
@@ -108,6 +117,9 @@ private:
     MeterStyle m_style = MeterStyle::Glossy;
     QColor m_track;
     QColor m_indicator;
+    ThemeAssets *m_assets = nullptr;
+    std::optional<ThemeSurface> m_trackSurface;
+    std::optional<ThemeSurface> m_indicatorSurface;
 };
 
 /// A row of small vertical bars — one per CPU core (conky-style), 0..100 each.

@@ -18,8 +18,8 @@ class ColorSwatch;
 class SliderRow;
 
 /// Fonts, palette, graph background and theme selection. Palette edits change
-/// the active theme document; a theme pick resolves a file through Rust and
-/// merges the panel-colour bundle it carries into the config.
+/// the active theme document; a theme pick resolves a theme (flat file or pack)
+/// and merges the panel-colour bundle it carries into the config.
 class ThemePage : public PrefsPage {
     Q_OBJECT
 public:
@@ -42,6 +42,7 @@ private:
     std::vector<ColorSwatch *> m_swatches;
     SliderRow *m_graphOpacity = nullptr;
     QLineEdit *m_name = nullptr;
+    QLabel *m_surfaceNote = nullptr;
 };
 
 } // namespace xerotop

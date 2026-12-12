@@ -18,6 +18,7 @@
 #include <QWindow>
 
 #include "panels/panel.h"
+#include "panels/panel_util.h"
 #include "platform/power.h"
 #include "platform/taskbar.h"
 #include "platform/tray.h"
@@ -159,14 +160,19 @@ void BarWindow::applyThemeStyles() {
                                 : std::max(2, theme.metrics.meterHeight > 0
                                                    ? theme.metrics.meterHeight
                                                    : 7);
-    for (Graph *graph : findChildren<Graph *>())
+    for (Graph *graph : findChildren<Graph *>()) {
+        graph->setThemeAssets(&m_assets);
         graph->setThemeStyle(theme);
+    }
     for (BarMeter *meter : findChildren<BarMeter *>()) {
+        meter->setThemeAssets(&m_assets);
         meter->setThemeStyle(theme);
         meter->setMeterHeight(meterHeight);
     }
     for (CoresMeter *meter : findChildren<CoresMeter *>())
         meter->setThemeStyle(theme);
+    for (PanelFrame *panel : findChildren<PanelFrame *>())
+        panel->setTheme(theme, &m_assets);
 
     const int padding = std::max(0, theme.metrics.panelPadding);
     const int spacing = std::max(0, theme.metrics.panelSpacing);
@@ -193,6 +199,7 @@ void BarWindow::restyle() {
     const Theme &theme = m_controller->theme();
     setFont(barFont(theme, config));
     setStyleSheet(buildStylesheet(theme, config));
+    m_assets.setTheme(theme);
     // Theme metrics and meter/chart styles apply to the existing widgets, so a
     // metrics-only edit never rebuilds the panels (and never drops graph
     // history).
@@ -358,6 +365,7 @@ void BarWindow::rebuildPanels() {
     context.currentConfig = [this]() -> const Config & { return m_controller->config(); };
     context.taskbar = m_taskbarHost.get();
     context.tray = m_trayHost.get();
+    context.assets = &m_assets;
 
     const auto build = [&](const PanelConfig &panelConfig) {
         if (auto panel = buildPanel(panelConfig, context)) {
@@ -437,10 +445,20 @@ void BarWindow::requestPreferences() { emit preferencesRequested(); }
 
 void BarWindow::paintEvent(QPaintEvent *) {
     const BarConfig &bar = m_controller->config().bar;
+    const Theme &theme = m_controller->theme();
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.fillPath(roundedPath(QRectF(rect()), barCorners(bar)),
-                     barBackground(m_controller->theme(), m_controller->config()));
+    const QPainterPath path = roundedPath(QRectF(rect()), barCorners(bar));
+
+    if (theme.surfaces.bar) {
+        painter.save();
+        painter.setClipPath(path);
+        if (!m_assets.paint(painter, QRectF(rect()), *theme.surfaces.bar))
+            painter.fillPath(path, barBackground(theme, m_controller->config()));
+        painter.restore();
+        return;
+    }
+    painter.fillPath(path, barBackground(theme, m_controller->config()));
 }
 
 void BarWindow::contextMenuEvent(QContextMenuEvent *event) {

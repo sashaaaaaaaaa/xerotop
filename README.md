@@ -77,11 +77,17 @@ Working:
   sensors, weather, mail, tray, header icons + commands, volume mixer). Every
   control applies instantly in the same process.
 - **themes** — colors + font tiers (small/normal/large) are data, not baked CSS.
-  The built-in `default` reproduces the dark look. The Theme tab has two save
+  The built-in `default` reproduces the dark look. A theme can also carry
+  `[metrics]`, `[graph]` and `[meter]` tables for spacing, chart grid/line
+  style, and glossy/flat/krell level meters. The Theme tab has two save
   buttons: **Save theme** (palette + fonts) and **Save + panel colors** (also
   bundles the current sensor colors + header buttons); both write
   `~/.config/xerotop-qt/themes/<name>.toml`. Loading a theme that carries panel
   colors applies them, so a theme can capture a full look, not just the palette.
+  A theme may instead be a directory pack (`themes/<name>/theme.toml` plus
+  `assets/`) with image surfaces for the bar, panels, charts and meter
+  track/indicator; packs resolve from the config dir and the XDG data dirs, and
+  the Theme tab shows them read-only for artwork.
 
 Planned (see `TODO.md`): MPRIS now-playing / network-info panels,
 occlusion-aware pausing, multiple bars, horizontal polish.
@@ -129,7 +135,7 @@ First run writes `~/.config/xerotop-qt/config.toml`; an existing
 directory is then no longer read). The equivalent under the hood:
 
 ```toml
-theme = "default"   # built-in, or a name under ~/.config/xerotop-qt/themes/<name>.toml
+theme = "default"   # built-in, a name under ~/.config/xerotop-qt/themes/<name>.toml, or a pack
 
 [bar]
 edge = "right"      # left | right | top | bottom  (left/right = vertical)

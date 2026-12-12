@@ -66,6 +66,7 @@ Graph *createGraph(const PanelConfig &config, const PanelContext &context, int h
                             {{color, true}}, std::max(0.1, config.interval), context.smooth,
                             minSpan, window, graphBackground(context.theme), themedHeight);
     graph->setThemeStyle(context.theme);
+    graph->setThemeAssets(context.assets);
     if (context.horizontal) {
         const int width =
             config.graphWidth && *config.graphWidth > 0 ? *config.graphWidth : graphWidthHorizontal;
@@ -200,7 +201,7 @@ private:
 };
 
 std::optional<Panel> buildCpu(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox(context.theme.metrics);
+    QWidget *root = panelBox(context);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
     const QString name = config.core < 0 ? QStringLiteral("CPU")
                                          : QStringLiteral("CPU%1").arg(config.core);
@@ -240,7 +241,7 @@ std::optional<Panel> buildCpu(const PanelConfig &config, const PanelContext &con
 }
 
 std::optional<Panel> buildMemory(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox(context.theme.metrics);
+    QWidget *root = panelBox(context);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
     auto [row, value] = headerRow(QStringLiteral("MEM"), config.showLabel, context.theme.metrics.panelSpacing);
     layout->addWidget(row);
@@ -267,7 +268,7 @@ std::optional<Panel> buildMemory(const PanelConfig &config, const PanelContext &
 }
 
 std::optional<Panel> buildGpu(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox(context.theme.metrics);
+    QWidget *root = panelBox(context);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
     auto [row, value] = headerRow(QStringLiteral("GPU"), config.showLabel, context.theme.metrics.panelSpacing);
     layout->addWidget(row);
@@ -303,7 +304,7 @@ std::optional<Panel> buildGpu(const PanelConfig &config, const PanelContext &con
 }
 
 std::optional<Panel> buildDisk(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox(context.theme.metrics);
+    QWidget *root = panelBox(context);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
     auto [row, value] = headerRow(QStringLiteral("DISK"), config.showLabel, context.theme.metrics.panelSpacing);
     layout->addWidget(row);
@@ -320,6 +321,7 @@ std::optional<Panel> buildDisk(const PanelConfig &config, const PanelContext &co
         capacityBar = new BarMeter(meterHeight(context.config, context.theme), 100.0,
                                    context.theme.palette().cyan);
         capacityBar->setThemeStyle(context.theme);
+        capacityBar->setThemeAssets(context.assets);
         meterFill(capacityBar, context.horizontal);
         capacityLabel = subLabel();
         capacityLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -384,7 +386,7 @@ std::optional<Panel> buildDisk(const PanelConfig &config, const PanelContext &co
 }
 
 std::optional<Panel> buildNet(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox(context.theme.metrics);
+    QWidget *root = panelBox(context);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
     auto [row, value] = headerRow(QStringLiteral("NET"), config.showLabel, context.theme.metrics.panelSpacing);
     layout->addWidget(row);
@@ -429,7 +431,7 @@ std::optional<Panel> buildNet(const PanelConfig &config, const PanelContext &con
 }
 
 std::optional<Panel> buildUptime(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox(context.theme.metrics);
+    QWidget *root = panelBox(context);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
 
     auto *row = new QWidget;
@@ -491,7 +493,7 @@ std::optional<Panel> buildUptime(const PanelConfig &config, const PanelContext &
 }
 
 std::optional<Panel> buildKeyboard(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox(context.theme.metrics);
+    QWidget *root = panelBox(context);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
 
     auto *row = new QWidget;
@@ -572,7 +574,7 @@ std::optional<Panel> buildKeyboard(const PanelConfig &config, const PanelContext
 }
 
 std::optional<Panel> buildCores(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox(context.theme.metrics);
+    QWidget *root = panelBox(context);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
     auto [row, value] = headerRow(QStringLiteral("CPU"), config.showLabel, context.theme.metrics.panelSpacing);
     layout->addWidget(row);
@@ -606,7 +608,7 @@ std::optional<Panel> buildTop(const PanelConfig &config, const PanelContext &con
         std::clamp<std::size_t>(config.count.value_or(5), 1, 20);
     const int columns = std::max(1, config.columns.value_or(1));
 
-    auto *root = context.horizontal ? new QWidget : panelBox(context.theme.metrics);
+    auto *root = context.horizontal ? new QWidget : panelBox(context);
     QBoxLayout *rootLayout = nullptr;
     if (context.horizontal) {
         auto *layout = new QHBoxLayout(root);
@@ -706,6 +708,7 @@ MeterRowParts makeMeterRow(const PanelContext &context, const Rgba &color) {
     parts.icon->setTextFormat(Qt::RichText);
     parts.bar = new BarMeter(meterHeight(context.config, context.theme), 100.0, color);
     parts.bar->setThemeStyle(context.theme);
+    parts.bar->setThemeAssets(context.assets);
     parts.value = panelLabel(QStringLiteral("--"), "value");
     parts.value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     parts.value->setMinimumWidth(
@@ -993,7 +996,7 @@ Rgba hexRgba(const std::string &hex, const Rgba &fallback) {
 }
 
 std::optional<Panel> buildSensors(const PanelConfig &config, const PanelContext &context) {
-    QWidget *root = panelBox(context.theme.metrics);
+    QWidget *root = panelBox(context);
     auto *layout = qobject_cast<QVBoxLayout *>(root->layout());
 
     auto *head = panelLabel(QStringLiteral("SENSORS"), "label");
@@ -1100,10 +1103,12 @@ std::optional<Panel> buildSensors(const PanelConfig &config, const PanelContext 
             const double max = fanMax > 0.0 ? fanMax : fanMaxRpm;
             entry.bar = new BarMeter(meterHeight(context.config, context.theme), max, color);
             entry.bar->setThemeStyle(context.theme);
+            entry.bar->setThemeAssets(context.assets);
             meterFill(entry.bar, context.horizontal);
         } else if (kind != SensorRowKind::Voltage) {
             entry.bar = new BarMeter(meterHeight(context.config, context.theme), 100.0, color);
             entry.bar->setThemeStyle(context.theme);
+            entry.bar->setThemeAssets(context.assets);
             meterFill(entry.bar, context.horizontal);
         }
 
@@ -1118,6 +1123,7 @@ std::optional<Panel> buildSensors(const PanelConfig &config, const PanelContext 
                                     std::max(0.1, config.interval), context.smooth, minSpan,
                                     window, graphBackground(context.theme));
             entry.graph->setThemeStyle(context.theme);
+            entry.graph->setThemeAssets(context.assets);
             entry.graph->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         }
 

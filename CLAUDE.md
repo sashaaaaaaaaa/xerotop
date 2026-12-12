@@ -116,7 +116,7 @@ chart_height = 24         # standard chart height (mini charts keep theirs)
 chart_grid_lines = 0      # horizontal grid lines; 0 disables
 chart_grid_width = 1
 icon_width = 24
-panel_border = 0          # reserved for surface/panel work; not drawn yet
+panel_border = 0          # panel border width; 0 disables
 
 [graph]
 grid_color = "#667788"
@@ -134,10 +134,64 @@ indicator = ""            # empty = use the series/palette colour
 A panel's `graph_height`/`graph_width` still win over the theme, and a non-zero
 `[bar] meter_thickness` still wins over `[metrics] meter_height`.
 
+### Theme packs (image surfaces)
+
+A theme may also be a directory:
+
+```text
+themes/<name>/theme.toml
+themes/<name>/assets/...
+```
+
+```toml
+[surfaces.bar]
+image = "assets/bar.png"
+mode = "nine-slice"       # tile | stretch | nine-slice
+slice = 4                 # nine-slice corner/edge size
+opacity = 1.0
+tint = "#000000"
+tint_opacity = 0.0
+
+[surfaces.panel]
+image = "assets/panel.png"
+
+[surfaces.chart]
+image = "assets/chart.png"
+mode = "tile"
+
+[surfaces.meter_track]
+image = "assets/track.png"
+mode = "tile"
+
+[surfaces.meter_indicator]
+image = "assets/krell.png"
+mode = "stretch"
+frames = 32               # horizontal sprite sheet; frame follows the value
+```
+
+Surface paths are relative to the pack and confined to it: absolute paths, `..`
+and symlinks escaping the pack are rejected, and a missing image falls back to
+the palette-painted look. Packs resolve live through `restyle()`, so editing
+metrics or surfaces keeps graph history. `panel_border`/`[surfaces.panel]` paint
+behind panel contents; `[surfaces.chart]` replaces the chart background;
+`[surfaces.meter_track]`/`[surfaces.meter_indicator]` back level meters
+(`CoresMeter` stays palette-painted).
+
+Theme discovery order (first match wins):
+
+1. `~/.config/xerotop-qt/themes/<name>.toml`
+2. `~/.config/xerotop-qt/themes/<name>/theme.toml`
+3. the same two forms under `$XDG_DATA_HOME/xerotop-qt/themes` and each
+   `$XDG_DATA_DIRS` entry + `/xerotop-qt/themes`
+4. embedded preset
+5. built-in default
+
 To ship a theme built into the binary, add its name to `XEROTOP_EMBEDDED_THEME_NAMES`
 in `CMakeLists.txt` — the configure step generates the embedded table, so it shows
-in the prefs picker without a config-dir copy. Resolution order: filesystem theme
-→ embedded → default.
+in the prefs picker without a config-dir copy. Embedded presets are flat palettes;
+artwork lives in user/system packs. Saving a pack in prefs writes its
+`theme.toml` in place, and "Save as" copies referenced assets into the new pack
+(or fails with a status message rather than writing missing paths).
 
 ## Packaging
 
