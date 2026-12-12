@@ -14,4 +14,4 @@ target_link_libraries(xerotop-qt PRIVATE
 
 target_compile_options(xerotop-qt PRIVATE -Wall -Wextra -Wpedantic)
 
-install(TARGETS xerotop-qt RUNTIME DESTINATION bin)
+install(TARGETS xerotop-qt RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

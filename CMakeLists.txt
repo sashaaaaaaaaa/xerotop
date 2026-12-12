@@ -92,3 +92,16 @@ endif()
 if(XEROTOP_BUILD_APP)
     add_subdirectory(cpp)
 endif()
+
+# ---- install ---------------------------------------------------------------
+
+include(GNUInstallDirs)
+
+install(FILES
+    assets/cc.xeron.xerotop-qt.desktop
+    assets/cc.xeron.xerotop-qt-prefs.desktop
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+install(FILES assets/cc.xeron.xerotop-qt.svg
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps")
+install(FILES LICENSE
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/xerotop-qt")
