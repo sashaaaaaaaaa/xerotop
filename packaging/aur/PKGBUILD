@@ -1,43 +1,36 @@
 # Maintainer: xero <xero@xeron.cc>
-pkgname=xerotop-git
+pkgname=xerotop-qt-git
 _pkgname=xerotop
 pkgver=0.1.0.r0.g0000000
 pkgrel=1
-pkgdesc="A gkrellm-style, battery-conscious Wayland (wlroots/layer-shell) system monitor bar in Rust + GTK4, with a Qt6 preferences app"
+pkgdesc="Battery-conscious gkrellm-style Wayland system monitor bar in C++/Qt6"
 arch=('x86_64')
 url="https://github.com/LXXero/xerotop"
 license=('GPL-3.0-or-later')
-depends=('gtk4' 'gtk4-layer-shell' 'ttf-firacode-nerd' 'qt6-base' 'qt6-svg')
-makedepends=('git' 'cargo' 'cmake')
+depends=('layer-shell-qt' 'qt6-base' 'ttf-firacode-nerd' 'alsa-lib' 'wayland' 'libxcb')
+makedepends=('git' 'cmake' 'pkgconf')
 optdepends=('brightnessctl: brightness panel adjustment')
-provides=('xerotop')
-conflicts=('xerotop')
-# ring (crypto dep via the weather HTTPS fetch) ships non-LTO asm; LTO breaks
-# its symbol resolution at link time. !debug: the stripped release binary has no
-# debug symbols, so skip the empty -debug split package.
-options=('!lto' '!debug')
+provides=('xerotop-qt')
+conflicts=('xerotop-qt' 'xerotop-git')
+replaces=('xerotop-git')
+# The stripped release binary has no debug symbols, so skip the empty split
+# package.
+options=('!debug')
 source=("git+https://github.com/LXXero/xerotop.git")
 sha256sums=('SKIP')
 
 pkgver() {
   cd "$_pkgname"
   printf "%s.r%s.g%s" \
-    "$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)" \
+    "$(sed -n 's/^project(xerotop-qt VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt | head -1)" \
     "$(git rev-list --count HEAD)" \
     "$(git rev-parse --short HEAD)"
 }
 
-prepare() {
-  cd "$_pkgname"
-  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
-}
-
 build() {
   cd "$_pkgname"
-  export CARGO_TARGET_DIR=target
-  cargo build --frozen --release
-  cmake -S qt-prefs -B qt-prefs/build -DCMAKE_BUILD_TYPE=Release
-  cmake --build qt-prefs/build --parallel
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+  cmake --build build --parallel
 }
 
 package() {

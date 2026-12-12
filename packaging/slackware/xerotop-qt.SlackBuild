@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Slackware build script for xerotop
+# Slackware build script for xerotop-qt
 
 # Copyright 2026 Sasha Abbott <sashaa@disroot.org>
 # All rights reserved.
@@ -24,14 +24,14 @@
 
 cd $(dirname $0) ; CWD=$(pwd)
 
-PRGNAM=xerotop
+PRGNAM=xerotop-qt
 # Package the checkout this directory lives in (packaging/slackware).
 SRC=${SRC:-$(cd "$CWD/../.." && pwd)}
 
 if [ -z "${VERSION:-}" ]; then
-  VERSION=$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$SRC/Cargo.toml" | head -1)
+  VERSION=$(sed -n 's/^project(xerotop-qt VERSION \([0-9.]*\).*/\1/p' "$SRC/CMakeLists.txt" | head -1)
   if [ -z "$VERSION" ]; then
-    echo "Cannot determine VERSION from $SRC/Cargo.toml" >&2
+    echo "Cannot determine VERSION from $SRC/CMakeLists.txt" >&2
     exit 1
   fi
   if git -C "$SRC" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -68,12 +68,10 @@ else
   SLKCFLAGS="-O2"
 fi
 
-for f in Cargo.toml Cargo.lock qt-prefs/CMakeLists.txt; do
-  if [ ! -f "$SRC/$f" ]; then
-    echo "Cannot find $SRC/$f (set SRC to the xerotop checkout)" >&2
-    exit 1
-  fi
-done
+if [ ! -f "$SRC/CMakeLists.txt" ]; then
+  echo "Cannot find $SRC/CMakeLists.txt (set SRC to the xerotop-qt checkout)" >&2
+  exit 1
+fi
 
 TMP=${TMP:-/tmp/SBo}
 PKG=$TMP/package-$PRGNAM
@@ -88,8 +86,7 @@ rm -rf $PRGNAM-$VERSION
 mkdir -p $PRGNAM-$VERSION
 tar -C "$SRC" \
   --exclude=.git \
-  --exclude=target \
-  --exclude=qt-prefs/build \
+  --exclude=build \
   --exclude=PLAN.md \
   -cf - . | tar -C $PRGNAM-$VERSION -xf -
 cd $PRGNAM-$VERSION
@@ -100,22 +97,11 @@ find -L . \
  \( -perm 666 -o -perm 664 -o -perm 640 -o -perm 600 -o -perm 444 \
   -o -perm 440 -o -perm 400 \) -exec chmod 644 {} \;
 
-cargo fetch --locked --target "$(rustc --print host-tuple)"
-cargo build --release --frozen
-
-cmake -S qt-prefs -B qt-prefs/build \
+cmake -S . -B build \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CXX_FLAGS:STRING="$SLKCFLAGS"
-cmake --build qt-prefs/build --parallel
-
-install -Dm755 target/release/$PRGNAM $PKG/usr/bin/$PRGNAM
-install -Dm755 qt-prefs/build/xerotop-prefs $PKG/usr/bin/xerotop-prefs
-install -Dm644 assets/cc.xeron.xerotop.desktop \
-  $PKG/usr/share/applications/cc.xeron.xerotop.desktop
-install -Dm644 assets/xerotop-prefs.desktop \
-  $PKG/usr/share/applications/xerotop-prefs.desktop
-install -Dm644 assets/cc.xeron.xerotop.svg \
-  $PKG/usr/share/icons/hicolor/scalable/apps/cc.xeron.xerotop.svg
+cmake --build build --parallel
+DESTDIR=$PKG cmake --install build --prefix /usr
 
 find $PKG -print0 | xargs -0 file | grep -e "executable" -e "shared object" | \
   grep ELF | cut -f1 -d: | xargs strip --strip-unneeded 2>/dev/null || true

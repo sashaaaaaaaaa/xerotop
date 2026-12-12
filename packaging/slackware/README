@@ -1,12 +1,12 @@
-xerotop is a gkrellm-style, battery-conscious Wayland system monitor bar.
+xerotop-qt is a gkrellm-style, battery-conscious Wayland system monitor bar.
 
-The package contains both the GTK4 bar (`xerotop`) and the separate Qt6
-preferences app (`xerotop-prefs`) that live-edits the running bar over D-Bus.
+The package contains a single `xerotop-qt` binary. The bar and the Qt6
+preferences window run in one process: `xerotop-qt --prefs` (or the bar's
+context menu) opens the settings dialog, and edits apply live.
 
 Requirements:
-- GTK4
-- gtk4-layer-shell
-- Qt6 (Widgets, DBus, Svg)
+- Qt6 (Widgets, DBus, Network)
+- LayerShellQt
 - A wlroots-based compositor (labwc, sway, etc.)
 - A Nerd Font for glyphs (ttf-firacode-nerd recommended)
 
@@ -17,16 +17,16 @@ This SlackBuild packages the checkout it lives in (packaging/slackware), so it
 does not need a source tarball or .info file:
 
     cd packaging/slackware
-    ./xerotop.SlackBuild
-    sudo installpkg /tmp/xerotop-*.tgz
+    ./xerotop-qt.SlackBuild
+    sudo installpkg /tmp/xerotop-qt-*.tgz
 
 Use another checkout or override the package version with:
 
-    SRC=/path/to/xerotop VERSION=20261210_abcdef1 ./xerotop.SlackBuild
+    SRC=/path/to/xerotop-qt VERSION=20261212_abcdef1 ./xerotop-qt.SlackBuild
 
-The GTK4, gtk4-layer-shell, Qt6, Rust, CMake and pkg-config packages are
-available from Slackware-current or SlackBuilds.org; they are not listed in the
-package metadata because they are stock build/runtime dependencies.
+The LayerShellQt, Qt6, CMake and pkg-config packages are available from
+Slackware-current or SlackBuilds.org; they are not listed in the package
+metadata because they are stock build/runtime dependencies.
 
-The bar writes `~/.config/xerotop/config.toml`; `xerotop --prefs` launches the
-Qt preferences app.
+The bar writes `~/.config/xerotop-qt/config.toml` (importing an existing
+`~/.config/xerotop/` tree once on first run).

@@ -6,14 +6,14 @@
 # customary to leave one space after the ':' except on otherwise blank lines.
 
        |-----handy-ruler------------------------------------------------------|
-xerotop: xerotop (gkrellm-style Wayland system monitor bar)
-xerotop:
-xerotop: A gkrellm-style, battery-conscious Wayland (wlroots/layer-shell)
-xerotop: system monitor bar in Rust + GTK4. Features CPU, memory, GPU, disk,
-xerotop: network, sensors, battery, volume, brightness, top processes,
-xerotop: uptime, weather, taskbar, and system tray. Preferences are a
-xerotop: separate Qt6 Widgets app that edits the bar over D-Bus.
-xerotop:
-xerotop: Requires GTK4, gtk4-layer-shell, Qt6, a wlroots compositor and a
-xerotop: Nerd Font for glyphs.
-xerotop: Homepage: https://github.com/LXXero/xerotop
+xerotop-qt: xerotop-qt (gkrellm-style Wayland system monitor bar)
+xerotop-qt:
+xerotop-qt: A gkrellm-style, battery-conscious Wayland (wlroots/layer-shell)
+xerotop-qt: system monitor bar in C++/Qt6. Features CPU, memory, GPU, disk,
+xerotop-qt: network, sensors, battery, volume, brightness, top processes,
+xerotop-qt: uptime, weather, taskbar, and system tray. Preferences open in
+xerotop-qt: the same process with `xerotop-qt --prefs`.
+xerotop-qt:
+xerotop-qt: Requires layer-shell-qt, Qt6, a wlroots compositor and a Nerd
+xerotop-qt: Font for glyphs.
+xerotop-qt: Homepage: https://github.com/LXXero/xerotop
