@@ -100,4 +100,11 @@ if(XEROTOP_BUILD_TESTS)
     target_link_libraries(xerotop_metrics_tests PRIVATE xerotop_bar Qt6::Core)
     target_compile_options(xerotop_metrics_tests PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME xerotop_metrics_tests COMMAND xerotop_metrics_tests)
+
+    add_executable(xerotop_header_tests tests/test_header_panel.cpp)
+    target_link_libraries(xerotop_header_tests PRIVATE xerotop_bar Qt6::Widgets)
+    target_compile_options(xerotop_header_tests PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME xerotop_header_tests COMMAND xerotop_header_tests)
+    set_tests_properties(xerotop_header_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

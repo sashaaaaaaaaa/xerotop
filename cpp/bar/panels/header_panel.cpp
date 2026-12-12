@@ -6,7 +6,6 @@
 
 #include <QFile>
 #include <QGridLayout>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QLayout>
 #include <QMenu>
@@ -219,6 +218,66 @@ QWidget *centeredRow(QWidget *left, QWidget *center, QWidget *right) {
     return row;
 }
 
+/// A row that puts differently sized labels on one text baseline.
+///
+/// GTK's `valign = Baseline` (what the original bar used for the AM/PM suffix)
+/// aligns glyph baselines, not widget boxes. Qt's box and grid layouts ignore
+/// Qt::AlignBaseline for widgets, so compute it from the label font metrics.
+class BaselineRowLayout : public QLayout {
+public:
+    explicit BaselineRowLayout(int spacing) : m_spacing(spacing) {
+        setContentsMargins(0, 0, 0, 0);
+    }
+    ~BaselineRowLayout() override {
+        while (QLayoutItem *item = takeAt(0))
+            delete item;
+    }
+
+    void addItem(QLayoutItem *item) override { m_items.append(item); }
+    int count() const override { return m_items.size(); }
+    QLayoutItem *itemAt(int index) const override { return m_items.value(index); }
+    QLayoutItem *takeAt(int index) override {
+        return index >= 0 && index < m_items.size() ? m_items.takeAt(index) : nullptr;
+    }
+    Qt::Orientations expandingDirections() const override { return {}; }
+
+    QSize sizeHint() const override {
+        QSize hint;
+        for (int i = 0; i < m_items.size(); ++i) {
+            const QSize item = m_items.at(i)->sizeHint();
+            hint.setWidth(hint.width() + item.width() + (i > 0 ? m_spacing : 0));
+            hint.setHeight(std::max(hint.height(), item.height()));
+        }
+        return hint;
+    }
+    QSize minimumSize() const override { return sizeHint(); }
+
+    void setGeometry(const QRect &rect) override {
+        QLayout::setGeometry(rect);
+        if (m_items.isEmpty())
+            return;
+        const int contentTop = rect.y() + (rect.height() - sizeHint().height()) / 2;
+        int maxAscent = 0;
+        for (const QLayoutItem *item : m_items) {
+            if (const QWidget *widget = item->widget())
+                maxAscent = std::max(maxAscent, widget->fontMetrics().ascent());
+        }
+        const int baseline = contentTop + maxAscent;
+        int x = rect.x();
+        for (QLayoutItem *item : m_items) {
+            const QSize hint = item->sizeHint();
+            const QWidget *widget = item->widget();
+            const int ascent = widget ? widget->fontMetrics().ascent() : maxAscent;
+            item->setGeometry(QRect(x, baseline - ascent, hint.width(), hint.height()));
+            x += hint.width() + m_spacing;
+        }
+    }
+
+private:
+    QList<QLayoutItem *> m_items;
+    int m_spacing;
+};
+
 struct ClockWidgets {
     QWidget *timeRow = nullptr;
     QWidget *dateRow = nullptr;
@@ -230,18 +289,48 @@ struct ClockWidgets {
 /// The config keeps Rust/GLib strftime formats (`%I:%M %p`, `%a %d %b`).
 /// Qt's QDateTime::toString uses a different mini-language, so format with the
 /// C library to preserve the documented schema.
+///
+/// GLib renders `%p` as uppercase `AM`/`PM` regardless of `LC_TIME`, while
+/// glibc's strftime returns the locale's lowercase `am`/`pm` (en_GB). Emit the
+/// GLib spelling ourselves so the clock matches the original bar.
 QString formatLocalTime(const QString &format) {
     const std::time_t now = std::time(nullptr);
     std::tm local{};
     if (!localtime_r(&now, &local))
         return {};
-    std::array<char, 512> buffer{};
-    const QByteArray pattern = format.toUtf8();
-    const std::size_t length =
-        std::strftime(buffer.data(), buffer.size(), pattern.constData(), &local);
-    if (length == 0)
-        return format.isEmpty() ? QString() : QString::fromUtf8(buffer.data());
-    return QString::fromUtf8(buffer.data(), static_cast<qsizetype>(length));
+
+    QString result;
+    QString chunk;
+    const auto flush = [&] {
+        if (chunk.isEmpty())
+            return;
+        std::array<char, 512> buffer{};
+        const QByteArray pattern = chunk.toUtf8();
+        const std::size_t length =
+            std::strftime(buffer.data(), buffer.size(), pattern.constData(), &local);
+        if (length != 0)
+            result += QString::fromUtf8(buffer.data(), static_cast<qsizetype>(length));
+        chunk.clear();
+    };
+
+    for (qsizetype i = 0; i < format.size(); ++i) {
+        if (format.at(i) == QLatin1Char('%') && i + 1 < format.size()) {
+            const QChar directive = format.at(i + 1);
+            if (directive == QLatin1Char('p')) {
+                flush();
+                result += local.tm_hour < 12 ? QStringLiteral("AM") : QStringLiteral("PM");
+                ++i;
+                continue;
+            }
+            chunk += format.at(i);
+            chunk += directive;
+            ++i;
+            continue;
+        }
+        chunk += format.at(i);
+    }
+    flush();
+    return result;
 }
 
 void setClockTime(QLabel *time, QLabel *ampm, const QString &format) {
@@ -299,15 +388,14 @@ ClockWidgets buildClockWidgets(const std::optional<HeaderButton> &leftButton,
     ClockWidgets clock;
 
     auto *time = panelLabel("clock-time", QStringLiteral("--:--"));
+    time->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     auto *ampm = panelLabel("clock-ampm");
-    ampm->setAlignment(Qt::AlignLeading | Qt::AlignBottom);
+    ampm->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     auto *timeWidget = new QWidget;
-    auto *timeLayout = new QHBoxLayout(timeWidget);
-    timeLayout->setContentsMargins(0, 0, 0, 0);
-    timeLayout->setSpacing(3);
+    auto *timeLayout = new BaselineRowLayout(3);
+    timeWidget->setLayout(timeLayout);
     timeLayout->addWidget(time);
     timeLayout->addWidget(ampm);
-    timeLayout->addStretch();
 
     QToolButton *left = leftButton ? headerButton(*leftButton, liveConfig) : nullptr;
     QToolButton *right = rightButton ? headerButton(*rightButton, liveConfig) : nullptr;
