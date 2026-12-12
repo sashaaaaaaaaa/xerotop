@@ -201,8 +201,8 @@ show_label = true                   # false = drop the "CPU" header row
 xerotop-qt is a fork of [xerotop](https://github.com/LXXero/xerotop), the
 original Rust + GTK4 bar. This fork replaces the implementation with C++ + Qt6
 and ships one binary named `xerotop-qt`, keeping the existing config and theme
-schema. There are no compatibility `xerotop` / `xerotop-prefs` commands or
-desktop entries; an existing `~/.config/xerotop/` tree is imported once into
+schema. There are no compatibility aliases or legacy desktop entries; an
+existing `~/.config/xerotop/` tree is imported once into
 `~/.config/xerotop-qt/`.
 
 ## License
