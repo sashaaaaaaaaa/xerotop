@@ -3,16 +3,21 @@
 #include <algorithm>
 #include <array>
 #include <ctime>
+#include <functional>
+#include <initializer_list>
 
+#include <QEvent>
 #include <QFile>
+#include <QFontMetrics>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLayout>
 #include <QMenu>
 #include <QProcess>
+#include <QResizeEvent>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -83,18 +88,32 @@ Actions liveActions(const LiveConfig &liveConfig) {
 /// padding on each side. QToolButton's style adds roughly 13 px more, which on
 /// the narrow bar pushes the power/lock glyphs up against the centred clock.
 /// Size it like GTK so the buttons stay a little further out.
+///
+/// `setCompact` trims the padding further for the narrow gutter layout, where
+/// every pixel saved on the buttons goes to the clock.
 class HeaderGlyphButton : public QToolButton {
 public:
     using QToolButton::QToolButton;
 
+    void setCompact(bool compact) {
+        const int extra = compact ? 5 : 8;
+        if (m_extra == extra)
+            return;
+        m_extra = extra;
+        updateGeometry();
+    }
+
     QSize sizeHint() const override {
         const QSize base = QToolButton::sizeHint();
-        return QSize(fontMetrics().horizontalAdvance(text()) + 8, base.height());
+        return QSize(fontMetrics().horizontalAdvance(text()) + m_extra, base.height());
     }
     QSize minimumSizeHint() const override { return sizeHint(); }
+
+private:
+    int m_extra = 8;
 };
 
-QToolButton *headerButton(const HeaderButton &button, const LiveConfig &liveConfig) {
+HeaderGlyphButton *headerButton(const HeaderButton &button, const LiveConfig &liveConfig) {
     auto *btn = new HeaderGlyphButton;
     btn->setProperty("role", "hbtn");
     btn->setProperty("interactive", true);
@@ -159,84 +178,433 @@ std::optional<HeaderButton> slotButton(const std::vector<HeaderButton> &buttons,
     return std::nullopt;
 }
 
-/// A three-column row: left widget, centered content, right widget.
+/// How the header arranges the clock, date and action buttons. The bar is only
+/// as wide as its thickness, so the layout collapses in stages as it narrows:
 ///
-/// Mirrors GtkCenterBox: the start/end children hug the edges and the centre
-/// child is centred, so the row's size request is the *maximum* of the three
-/// children rather than their sum. On a narrow bar the flanks overlap the
-/// centre instead of squeezing it — a QGridLayout would clip the clock text
-/// ("01:3…") when the two header buttons and the time do not fit.
-class CenterRowLayout : public QLayout {
+///   Inline  - GTK-style three-column rows: power/lock beside the clock.
+///   Gutter  - actions stack in a right-hand column (one per row) and the
+///             clock/date stay centred in the remaining width. This is the
+///             intended 100 px mode: it keeps the header two rows tall.
+///   Actions - actions get their own row below the date. Only used when even
+///             the gutter cannot fit the clock at its smallest readable size.
+enum class HeaderMode { Inline, Gutter, Actions };
+
+QString headerModeName(HeaderMode mode) {
+    switch (mode) {
+    case HeaderMode::Inline: return QStringLiteral("inline");
+    case HeaderMode::Gutter: return QStringLiteral("gutter");
+    case HeaderMode::Actions: return QStringLiteral("actions");
+    }
+    return QStringLiteral("inline");
+}
+
+int auxWidth(const QWidget *widget) { return widget ? widget->sizeHint().width() : 0; }
+
+/// The header's clock/date block. It owns the time/date widgets, the optional
+/// host/kernel labels and the action buttons, and places them by hand so it can
+/// switch between the three modes without reparenting or rebuilding the panel.
+///
+/// A custom widget (rather than nested layouts) is deliberate: resizing only
+/// moves widgets, so the clock keeps ticking and panel graph history is never
+/// touched. `sizeHint()` reports the height of the current mode, which is what
+/// the outer panel layout and the bar's panel-spacing calculation read.
+class HeaderArea : public QWidget {
 public:
-    CenterRowLayout(QWidget *start, QWidget *center, QWidget *end) {
-        setContentsMargins(0, 0, 0, 0);
-        if (start)
-            m_start = addSlot(start);
-        if (center)
-            m_center = addSlot(center);
-        if (end)
-            m_end = addSlot(end);
+    using FontSizes = std::array<int, 3>; // small, normal, large
+
+    explicit HeaderArea(QWidget *parent = nullptr) : QWidget(parent) {
+        setObjectName(QStringLiteral("headerArea"));
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        setProperty("headerMode", headerModeName(HeaderMode::Inline));
     }
 
-    void addItem(QLayoutItem *item) override { m_items.append(item); }
-    int count() const override { return m_items.size(); }
-    QLayoutItem *itemAt(int index) const override { return m_items.value(index); }
-    QLayoutItem *takeAt(int index) override {
-        return index >= 0 && index < m_items.size() ? m_items.takeAt(index) : nullptr;
+    void setRows(QWidget *timeWidget, QWidget *dateHost, QLabel *time, QLabel *ampm,
+                 QGridLayout *dateLayout) {
+        m_timeWidget = timeWidget;
+        m_dateHost = dateHost;
+        m_time = time;
+        m_ampm = ampm;
+        m_dateLayout = dateLayout;
+        m_timeLayout = qobject_cast<QHBoxLayout *>(timeWidget ? timeWidget->layout() : nullptr);
+        adopt({timeWidget, dateHost});
     }
 
-    QSize sizeHint() const override { return rowHint(); }
-    QSize minimumSize() const override { return rowHint(); }
+    void setButtons(HeaderGlyphButton *timeLeft, HeaderGlyphButton *timeRight,
+                    HeaderGlyphButton *dateLeft, HeaderGlyphButton *dateRight) {
+        m_timeLeft = timeLeft;
+        m_timeRight = timeRight;
+        m_dateLeft = dateLeft;
+        m_dateRight = dateRight;
+        adopt({timeLeft, timeRight, dateLeft, dateRight});
+    }
 
-    void setGeometry(const QRect &rect) override {
-        QLayout::setGeometry(rect);
-        const auto place = [&](QLayoutItem *item, int x) {
-            if (!item)
-                return;
-            const QSize hint = item->sizeHint();
-            item->setGeometry(
-                QRect(x, rect.y() + (rect.height() - hint.height()) / 2, hint.width(),
-                      hint.height()));
-        };
-        place(m_start, rect.x());
-        if (m_center)
-            place(m_center, rect.x() + (rect.width() - m_center->sizeHint().width()) / 2);
-        if (m_end)
-            place(m_end, rect.x() + rect.width() - m_end->sizeHint().width());
+    void setAuxRows(QWidget *hostRow, QWidget *kernelRow, bool hostAbove) {
+        m_hostRow = hostRow;
+        m_kernelRow = kernelRow;
+        m_hostAbove = hostAbove;
+        adopt({hostRow, kernelRow});
+    }
+
+    void setFontSizes(std::function<FontSizes()> sizes) { m_fontSizes = std::move(sizes); }
+
+    /// Re-measure after the clock/date text changes (the date labels are
+    /// recreated every tick).
+    void refresh() { relayout(); }
+
+    QSize sizeHint() const override { return m_sizeHint; }
+    QSize minimumSizeHint() const override { return QSize(0, m_sizeHint.height()); }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        relayout();
+    }
+
+    void changeEvent(QEvent *event) override {
+        // A theme/font edit re-polishes the labels after the root stylesheet is
+        // replaced; re-measure once the event loop has settled.
+        if (event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange) {
+            if (!m_relayoutQueued) {
+                m_relayoutQueued = true;
+                QTimer::singleShot(0, this, [this] {
+                    m_relayoutQueued = false;
+                    relayout();
+                });
+            }
+        }
+        QWidget::changeEvent(event);
     }
 
 private:
-    QLayoutItem *addSlot(QWidget *widget) {
-        addChildWidget(widget);
-        auto *item = new QWidgetItem(widget);
-        addItem(item);
-        return item;
-    }
+    struct Row {
+        QWidget *widget = nullptr;
+        int height = 0;
+        bool time = false;
+        bool date = false;
+    };
 
-    QSize rowHint() const {
-        QSize hint;
-        for (const QLayoutItem *item : m_items) {
-            const QSize size = item->sizeHint();
-            hint = hint.expandedTo(size);
+    void adopt(std::initializer_list<QWidget *> widgets) {
+        for (QWidget *widget : widgets) {
+            if (widget && widget->parentWidget() != this)
+                widget->setParent(this);
         }
-        return hint;
     }
 
-    QList<QLayoutItem *> m_items;
-    QLayoutItem *m_start = nullptr;
-    QLayoutItem *m_center = nullptr;
-    QLayoutItem *m_end = nullptr;
+    QList<HeaderGlyphButton *> actionButtons() const {
+        QList<HeaderGlyphButton *> list;
+        for (HeaderGlyphButton *button : {m_timeLeft, m_timeRight, m_dateLeft, m_dateRight}) {
+            if (button)
+                list.append(button);
+        }
+        return list;
+    }
+
+    int buttonWidthExtra(const HeaderGlyphButton *button, int extra) const {
+        return button ? button->fontMetrics().horizontalAdvance(button->text()) + extra : 0;
+    }
+
+    int buttonWidth(const HeaderGlyphButton *button) const {
+        return button ? button->sizeHint().width() : 0;
+    }
+
+    int buttonHeight() const {
+        int height = 0;
+        for (const HeaderGlyphButton *button : {m_timeLeft, m_timeRight, m_dateLeft, m_dateRight}) {
+            if (button)
+                height = std::max(height, button->sizeHint().height());
+        }
+        return height;
+    }
+
+    /// Width of the time block at a candidate clock size. Measuring with the
+    /// label font keeps the decision independent of when the layout runs.
+    int clockWidth(int px, int timeSpacing) const {
+        if (!m_time)
+            return 0;
+        QFont timeFont = m_time->font();
+        timeFont.setPixelSize(std::clamp(px, 4, 96));
+        const QString timeText =
+            m_time->text().isEmpty() ? QStringLiteral("--:--") : m_time->text();
+        int width = QFontMetrics(timeFont).horizontalAdvance(timeText);
+        if (m_ampm && !m_ampm->text().isEmpty()) {
+            QFont ampmFont = m_ampm->font();
+            width += timeSpacing + QFontMetrics(ampmFont).horizontalAdvance(m_ampm->text());
+        }
+        return width;
+    }
+
+    int dateWidth(int spacing) {
+        if (!m_dateHost || !m_dateLayout)
+            return 0;
+        if (m_dateLayout->spacing() != spacing) {
+            m_dateLayout->setSpacing(spacing);
+            m_dateLayout->invalidate();
+            m_dateHost->updateGeometry();
+        }
+        return m_dateHost->sizeHint().width();
+    }
+
+    void setCompact(bool compact) {
+        for (HeaderGlyphButton *button : {m_timeLeft, m_timeRight, m_dateLeft, m_dateRight}) {
+            if (button)
+                button->setCompact(compact);
+        }
+    }
+
+    void applyClockFont(int px) {
+        if (!m_time || m_appliedClockPx == px)
+            return;
+        m_appliedClockPx = px;
+        // Only the size lives inline; family/weight/colour still come from the
+        // bar stylesheet. Setting the whole stylesheet would lose those.
+        m_time->setStyleSheet(QStringLiteral("font-size: %1px;").arg(px));
+        m_time->ensurePolished();
+        m_time->updateGeometry();
+    }
+
+    void applyDensity(HeaderMode mode) {
+        const bool inlineMode = mode == HeaderMode::Inline;
+        setCompact(!inlineMode);
+        if (m_timeLayout)
+            m_timeLayout->setSpacing(inlineMode ? 3 : 2);
+        if (m_dateLayout)
+            m_dateLayout->setSpacing(inlineMode ? 4 : 2);
+    }
+
+    void relayout() {
+        if (m_fontSizes) {
+            const FontSizes sizes = m_fontSizes();
+            m_small = std::clamp(sizes[0], 4, 96);
+            m_normal = std::clamp(sizes[1], 4, 96);
+            m_large = std::clamp(sizes[2], 4, 96);
+        }
+
+        if (!m_timeWidget || !m_dateHost) {
+            m_sizeHint = QSize();
+            return;
+        }
+
+        const int measuredWidth = width();
+        // Never shrink the clock more than a few pixels below the theme's large
+        // size: a tiny clock is worse than giving the actions their own row.
+        // The floor still respects the small font and the normal font + 2.
+        const int floorPx =
+            std::min(m_large, std::max({m_small, m_normal + 2, m_large - 4}));
+
+        // --- Inline: the existing three-column layout -----------------------
+        const int inlineGap = 4;
+        const int inlineClock = clockWidth(m_large, 3);
+        const int timeLeftW = buttonWidthExtra(m_timeLeft, 8);
+        const int timeRightW = buttonWidthExtra(m_timeRight, 8);
+        const int dateLeftW = buttonWidthExtra(m_dateLeft, 8);
+        const int dateRightW = buttonWidthExtra(m_dateRight, 8);
+        const int inlineTimeWidth =
+            timeLeftW + (timeLeftW ? inlineGap : 0) + inlineClock +
+            (timeRightW ? inlineGap : 0) + timeRightW;
+        const int inlineDateWidth =
+            dateLeftW + (dateLeftW ? inlineGap : 0) + dateWidth(4) +
+            (dateRightW ? inlineGap : 0) + dateRightW;
+        const int naturalWidth = std::max({inlineTimeWidth, inlineDateWidth,
+                                           auxWidth(m_hostRow), auxWidth(m_kernelRow), 1});
+
+        HeaderMode mode = HeaderMode::Inline;
+        int clockPx = m_large;
+        if (measuredWidth > 0 &&
+            (inlineTimeWidth > measuredWidth || inlineDateWidth > measuredWidth)) {
+            // --- Gutter: one action column at the right edge ----------------
+            const int gutterGap = 2;
+            const int gutterWidth = std::max({buttonWidthExtra(m_timeLeft, 5),
+                                              buttonWidthExtra(m_timeRight, 5),
+                                              buttonWidthExtra(m_dateLeft, 5),
+                                              buttonWidthExtra(m_dateRight, 5)});
+            const int contentWidth =
+                measuredWidth - (gutterWidth > 0 ? gutterWidth + gutterGap : 0);
+            int candidate = -1;
+            for (int px = m_large; px >= floorPx; --px) {
+                if (clockWidth(px, 2) <= contentWidth) {
+                    candidate = px;
+                    break;
+                }
+            }
+            if (candidate >= 0 && dateWidth(2) <= contentWidth) {
+                mode = HeaderMode::Gutter;
+                clockPx = candidate;
+            } else {
+                // --- Actions: buttons get their own row below the date ------
+                int full = -1;
+                for (int px = m_large; px >= floorPx; --px) {
+                    if (clockWidth(px, 2) <= measuredWidth) {
+                        full = px;
+                        break;
+                    }
+                }
+                mode = HeaderMode::Actions;
+                clockPx = full >= 0 ? full : floorPx;
+            }
+        }
+
+        applyClockFont(clockPx);
+        applyDensity(mode);
+
+        // --- Row order and heights ------------------------------------------
+        const int buttonH = buttonHeight();
+        const int timeHeight =
+            std::max(buttonH, m_timeWidget ? m_timeWidget->sizeHint().height() : 0);
+        const int dateHeight =
+            std::max(buttonH, m_dateHost ? m_dateHost->sizeHint().height() : 0);
+
+        QList<Row> rows;
+        const auto addAux = [&] {
+            if (m_hostRow)
+                rows.append({m_hostRow, std::max(1, m_hostRow->sizeHint().height()), false,
+                             false});
+            if (m_kernelRow)
+                rows.append({m_kernelRow, std::max(1, m_kernelRow->sizeHint().height()), false,
+                             false});
+        };
+        if (m_hostAbove)
+            addAux();
+        rows.append({m_timeWidget, timeHeight, true, false});
+        rows.append({m_dateHost, dateHeight, false, true});
+        if (!m_hostAbove)
+            addAux();
+
+        constexpr int rowSpacing = 2;
+        int contentHeight = 0;
+        for (const Row &row : rows)
+            contentHeight += row.height;
+        contentHeight += rowSpacing * std::max(0, static_cast<int>(rows.size()) - 1);
+
+        const QList<HeaderGlyphButton *> actions = actionButtons();
+        int totalHeight = contentHeight;
+        if (mode == HeaderMode::Gutter) {
+            const int extraRows = std::max(0, static_cast<int>(actions.size()) - 2);
+            totalHeight += extraRows * (buttonH + rowSpacing);
+        } else if (mode == HeaderMode::Actions) {
+            totalHeight += rowSpacing + buttonH;
+        }
+
+        const QSize hint(naturalWidth, totalHeight);
+        if (hint != m_sizeHint) {
+            m_sizeHint = hint;
+            updateGeometry();
+        }
+        if (property("headerMode").toString() != headerModeName(mode))
+            setProperty("headerMode", headerModeName(mode));
+        setProperty("clockPx", clockPx);
+
+        // --- Geometry -------------------------------------------------------
+        const int w = measuredWidth > 0 ? measuredWidth : naturalWidth;
+        int contentWidth = w;
+        if (mode == HeaderMode::Gutter) {
+            const int gutterWidth =
+                std::max({buttonWidth(m_timeLeft), buttonWidth(m_timeRight),
+                          buttonWidth(m_dateLeft), buttonWidth(m_dateRight)});
+            contentWidth = std::max(0, w - (gutterWidth > 0 ? gutterWidth + 2 : 0));
+        }
+
+        QRect timeRect;
+        QRect dateRect;
+        int y = 0;
+        for (const Row &row : rows) {
+            QRect rect(0, y, contentWidth, row.height);
+            if (row.time) {
+                timeRect = rect;
+                const QSize hint = m_timeWidget->sizeHint();
+                m_timeWidget->setGeometry((contentWidth - hint.width()) / 2,
+                                          y + (row.height - hint.height()) / 2, hint.width(),
+                                          hint.height());
+            } else if (row.date) {
+                dateRect = rect;
+                const QSize hint = m_dateHost->sizeHint();
+                m_dateHost->setGeometry((contentWidth - hint.width()) / 2,
+                                        y + (row.height - hint.height()) / 2, hint.width(),
+                                        hint.height());
+            } else {
+                row.widget->setGeometry(0, y, contentWidth, row.height);
+            }
+            y += row.height + rowSpacing;
+        }
+
+        const auto placeAtLeft = [&](HeaderGlyphButton *button, const QRect &row) {
+            if (!button)
+                return;
+            const QSize hint = button->sizeHint();
+            button->setGeometry(0, row.y() + (row.height() - hint.height()) / 2, hint.width(),
+                                hint.height());
+        };
+        const auto placeAtRight = [&](HeaderGlyphButton *button, const QRect &row) {
+            if (!button)
+                return;
+            const QSize hint = button->sizeHint();
+            button->setGeometry(w - hint.width(),
+                                row.y() + (row.height() - hint.height()) / 2, hint.width(),
+                                hint.height());
+        };
+
+        switch (mode) {
+        case HeaderMode::Inline:
+            placeAtLeft(m_timeLeft, timeRect);
+            placeAtRight(m_timeRight, timeRect);
+            placeAtLeft(m_dateLeft, dateRect);
+            placeAtRight(m_dateRight, dateRect);
+            break;
+        case HeaderMode::Gutter: {
+            const QList<QRect> primary{timeRect, dateRect};
+            for (int i = 0; i < actions.size(); ++i) {
+                if (i < primary.size()) {
+                    placeAtRight(actions.at(i), primary.at(i));
+                } else {
+                    const QRect row(0, y, w, buttonH);
+                    placeAtRight(actions.at(i), row);
+                    y += buttonH + rowSpacing;
+                }
+            }
+            break;
+        }
+        case HeaderMode::Actions: {
+            int total = 0;
+            for (const HeaderGlyphButton *button : actions) {
+                if (button)
+                    total += button->sizeHint().width();
+            }
+            total += std::max(0, static_cast<int>(actions.size()) - 1) * 2;
+            int x = std::max(0, (w - total) / 2);
+            for (HeaderGlyphButton *button : actions) {
+                const QSize hint = button->sizeHint();
+                button->setGeometry(x, y + (buttonH - hint.height()) / 2, hint.width(),
+                                    hint.height());
+                x += hint.width() + 2;
+            }
+            break;
+        }
+        }
+    }
+
+    QWidget *m_timeWidget = nullptr;
+    QWidget *m_dateHost = nullptr;
+    QLabel *m_time = nullptr;
+    QLabel *m_ampm = nullptr;
+    QGridLayout *m_dateLayout = nullptr;
+    QHBoxLayout *m_timeLayout = nullptr;
+    HeaderGlyphButton *m_timeLeft = nullptr;
+    HeaderGlyphButton *m_timeRight = nullptr;
+    HeaderGlyphButton *m_dateLeft = nullptr;
+    HeaderGlyphButton *m_dateRight = nullptr;
+    QWidget *m_hostRow = nullptr;
+    QWidget *m_kernelRow = nullptr;
+    bool m_hostAbove = true;
+    std::function<FontSizes()> m_fontSizes;
+    int m_small = 10;
+    int m_normal = 12;
+    int m_large = 18;
+    int m_appliedClockPx = -1;
+    QSize m_sizeHint;
+    bool m_relayoutQueued = false;
 };
 
-QWidget *centeredRow(QWidget *left, QWidget *center, QWidget *right) {
-    auto *row = new QWidget;
-    row->setLayout(new CenterRowLayout(left, center, right));
-    return row;
-}
-
 struct ClockWidgets {
-    QWidget *timeRow = nullptr;
-    QWidget *dateRow = nullptr;
+    HeaderArea *area = nullptr;
     QLabel *time = nullptr;
     QLabel *ampm = nullptr;
     QGridLayout *dateLayout = nullptr;
@@ -331,40 +699,55 @@ void setClockDate(QGridLayout *layout, const QString &format) {
         }
         auto *label = panelLabel(numeric ? "clock-daynum" : "clock-date", token);
         layout->addWidget(label, 0, column++, Qt::AlignCenter);
+        // The labels are recreated every tick, so polish them now: the header
+        // measures the date row immediately to pick its layout mode. Polish
+        // after parenting so the bar's stylesheet is visible to the label.
+        label->ensurePolished();
     }
-    if (column == 0)
-        layout->addWidget(new QLabel, 0, 0);
+    if (column == 0) {
+        auto *label = new QLabel;
+        layout->addWidget(label, 0, 0);
+        label->ensurePolished();
+    }
 }
 
 ClockWidgets buildClockWidgets(const std::optional<HeaderButton> &leftButton,
                                const std::optional<HeaderButton> &rightButton,
                                const std::optional<HeaderButton> &dateLeftButton,
                                const std::optional<HeaderButton> &dateRightButton,
-                               const LiveConfig &liveConfig) {
+                               const LiveConfig &liveConfig,
+                               std::function<HeaderArea::FontSizes()> fontSizes) {
     ClockWidgets clock;
+
+    auto *area = new HeaderArea;
 
     auto *time = panelLabel("clock-time", QStringLiteral("--:--"));
     auto *ampm = panelLabel("clock-ampm");
-    auto *timeWidget = new QWidget;
+    auto *timeWidget = new QWidget(area);
     auto *timeLayout = new QHBoxLayout(timeWidget);
     timeLayout->setContentsMargins(0, 0, 0, 0);
     timeLayout->setSpacing(3);
     timeLayout->addWidget(time);
     timeLayout->addWidget(ampm);
 
-    QToolButton *left = leftButton ? headerButton(*leftButton, liveConfig) : nullptr;
-    QToolButton *right = rightButton ? headerButton(*rightButton, liveConfig) : nullptr;
-    clock.timeRow = centeredRow(left, timeWidget, right);
-
-    auto *dateHost = new QWidget;
+    auto *dateHost = new QWidget(area);
     auto *dateLayout = new QGridLayout(dateHost);
     dateLayout->setContentsMargins(0, 0, 0, 0);
     dateLayout->setSpacing(4);
     dateHost->setMinimumHeight(20);
-    QToolButton *dateLeft = dateLeftButton ? headerButton(*dateLeftButton, liveConfig) : nullptr;
-    QToolButton *dateRight = dateRightButton ? headerButton(*dateRightButton, liveConfig) : nullptr;
-    clock.dateRow = centeredRow(dateLeft, dateHost, dateRight);
 
+    HeaderGlyphButton *left = leftButton ? headerButton(*leftButton, liveConfig) : nullptr;
+    HeaderGlyphButton *right = rightButton ? headerButton(*rightButton, liveConfig) : nullptr;
+    HeaderGlyphButton *dateLeft =
+        dateLeftButton ? headerButton(*dateLeftButton, liveConfig) : nullptr;
+    HeaderGlyphButton *dateRight =
+        dateRightButton ? headerButton(*dateRightButton, liveConfig) : nullptr;
+
+    area->setRows(timeWidget, dateHost, time, ampm, dateLayout);
+    area->setButtons(left, right, dateLeft, dateRight);
+    area->setFontSizes(std::move(fontSizes));
+
+    clock.area = area;
     clock.time = time;
     clock.ampm = ampm;
     clock.dateLayout = dateLayout;
@@ -397,7 +780,18 @@ std::optional<Panel> buildClock(const PanelConfig &config, const PanelContext &c
         dateRight = slotButton(buttons, HeaderSlot::DateRight);
     }
 
-    ClockWidgets clock = buildClockWidgets(timeLeft, timeRight, dateLeft, dateRight, context.currentConfig);
+    const Theme &theme = context.theme;
+    const LiveConfig live = context.currentConfig;
+    auto fontSizes = [live, &global, &theme]() -> HeaderArea::FontSizes {
+        const Config &cfg = live ? live() : global;
+        return {cfg.font.small.value_or(theme.fontSmall),
+                cfg.font.normal.value_or(theme.fontNormal),
+                cfg.font.large.value_or(theme.fontLarge)};
+    };
+
+    ClockWidgets clock =
+        buildClockWidgets(timeLeft, timeRight, dateLeft, dateRight, context.currentConfig,
+                          std::move(fontSizes));
 
     QWidget *hostRow = nullptr;
     QWidget *kernelRow = nullptr;
@@ -423,21 +817,8 @@ std::optional<Panel> buildClock(const PanelConfig &config, const PanelContext &c
     }
 
     QVBoxLayout *layout = panelLayout(box);
-    const auto appendHostRows = [&] {
-        if (hostRow)
-            layout->addWidget(hostRow);
-        if (kernelRow)
-            layout->addWidget(kernelRow);
-    };
-    if (header && config.hostAboveClock) {
-        appendHostRows();
-        layout->addWidget(clock.timeRow);
-        layout->addWidget(clock.dateRow);
-    } else {
-        layout->addWidget(clock.timeRow);
-        layout->addWidget(clock.dateRow);
-        appendHostRows();
-    }
+    clock.area->setAuxRows(hostRow, kernelRow, config.hostAboveClock);
+    layout->addWidget(clock.area);
 
     const QString timeFormat =
         QString::fromStdString(config.timeFormat.value_or("%I:%M %p"));
@@ -448,9 +829,13 @@ std::optional<Panel> buildClock(const PanelConfig &config, const PanelContext &c
     panel.widget = box;
     panel.interval = std::max(0.1, config.interval);
     panel.update = [time = clock.time, ampm = clock.ampm, dateLayout = clock.dateLayout,
-                    timeFormat, dateFormat] {
+                    area = clock.area, timeFormat, dateFormat] {
         setClockTime(time, ampm, timeFormat);
         setClockDate(dateLayout, dateFormat);
+        // The date labels are new every tick; re-measure so the header can pick
+        // the narrowest mode that still fits the current text.
+        if (area)
+            area->refresh();
     };
     return panel;
 }
