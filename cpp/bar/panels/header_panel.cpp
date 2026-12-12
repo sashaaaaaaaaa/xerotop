@@ -6,6 +6,7 @@
 
 #include <QFile>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLayout>
 #include <QMenu>
@@ -218,67 +219,6 @@ QWidget *centeredRow(QWidget *left, QWidget *center, QWidget *right) {
     return row;
 }
 
-/// A row that optically centres differently sized labels against each other.
-///
-/// Aligning the AM/PM suffix to the time's glyph baseline (GTK's
-/// `valign = Baseline`) leaves it sitting visibly low, because the smaller font
-/// has a smaller ascent. Centre each label's ascent box instead so the suffix
-/// sits against the middle of the clock digits.
-class CenteredTextRowLayout : public QLayout {
-public:
-    explicit CenteredTextRowLayout(int spacing) : m_spacing(spacing) {
-        setContentsMargins(0, 0, 0, 0);
-    }
-    ~CenteredTextRowLayout() override {
-        while (QLayoutItem *item = takeAt(0))
-            delete item;
-    }
-
-    void addItem(QLayoutItem *item) override { m_items.append(item); }
-    int count() const override { return m_items.size(); }
-    QLayoutItem *itemAt(int index) const override { return m_items.value(index); }
-    QLayoutItem *takeAt(int index) override {
-        return index >= 0 && index < m_items.size() ? m_items.takeAt(index) : nullptr;
-    }
-    Qt::Orientations expandingDirections() const override { return {}; }
-
-    QSize sizeHint() const override {
-        QSize hint;
-        for (int i = 0; i < m_items.size(); ++i) {
-            const QSize item = m_items.at(i)->sizeHint();
-            hint.setWidth(hint.width() + item.width() + (i > 0 ? m_spacing : 0));
-            hint.setHeight(std::max(hint.height(), item.height()));
-        }
-        return hint;
-    }
-    QSize minimumSize() const override { return sizeHint(); }
-
-    void setGeometry(const QRect &rect) override {
-        QLayout::setGeometry(rect);
-        if (m_items.isEmpty())
-            return;
-        const int contentTop = rect.y() + (rect.height() - sizeHint().height()) / 2;
-        int maxAscent = 0;
-        for (const QLayoutItem *item : m_items) {
-            if (const QWidget *widget = item->widget())
-                maxAscent = std::max(maxAscent, widget->fontMetrics().ascent());
-        }
-        int x = rect.x();
-        for (QLayoutItem *item : m_items) {
-            const QSize hint = item->sizeHint();
-            const QWidget *widget = item->widget();
-            const int ascent = widget ? widget->fontMetrics().ascent() : maxAscent;
-            const int top = contentTop + (maxAscent - ascent) / 2;
-            item->setGeometry(QRect(x, top, hint.width(), hint.height()));
-            x += hint.width() + m_spacing;
-        }
-    }
-
-private:
-    QList<QLayoutItem *> m_items;
-    int m_spacing;
-};
-
 struct ClockWidgets {
     QWidget *timeRow = nullptr;
     QWidget *dateRow = nullptr;
@@ -389,12 +329,11 @@ ClockWidgets buildClockWidgets(const std::optional<HeaderButton> &leftButton,
     ClockWidgets clock;
 
     auto *time = panelLabel("clock-time", QStringLiteral("--:--"));
-    time->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     auto *ampm = panelLabel("clock-ampm");
-    ampm->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     auto *timeWidget = new QWidget;
-    auto *timeLayout = new CenteredTextRowLayout(3);
-    timeWidget->setLayout(timeLayout);
+    auto *timeLayout = new QHBoxLayout(timeWidget);
+    timeLayout->setContentsMargins(0, 0, 0, 0);
+    timeLayout->setSpacing(3);
     timeLayout->addWidget(time);
     timeLayout->addWidget(ampm);
 

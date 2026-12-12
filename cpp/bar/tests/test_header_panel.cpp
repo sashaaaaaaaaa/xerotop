@@ -37,8 +37,8 @@ QLabel *labelWithRole(QWidget *root, const char *role) {
     return nullptr;
 }
 
-int ascentCenterDoubledIn(QWidget *root, QLabel *label) {
-    return 2 * label->mapTo(root, QPoint(0, 0)).y() + label->fontMetrics().ascent();
+int centerDoubledIn(QWidget *root, QWidget *widget) {
+    return 2 * widget->mapTo(root, QPoint(0, 0)).y() + widget->height();
 }
 
 } // namespace
@@ -85,7 +85,7 @@ int main(int argc, char **argv) {
     check(!time->text().contains(QLatin1Char(' ')),
           "clock splits the suffix out of the time label");
 
-    check(std::abs(ascentCenterDoubledIn(root, time) - ascentCenterDoubledIn(root, ampm)) <= 1,
+    check(std::abs(centerDoubledIn(root, time) - centerDoubledIn(root, ampm)) <= 1,
           "AM/PM is vertically centred on the clock text");
     check(ampm->fontMetrics().height() < time->fontMetrics().height(),
           "AM/PM keeps the smaller suffix font");
