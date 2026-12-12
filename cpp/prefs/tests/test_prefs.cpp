@@ -9,11 +9,16 @@
 #include <string>
 
 #include <QApplication>
+#include <QComboBox>
+#include <QSlider>
+#include <QSpinBox>
 
 #include "bar_controller.h"
 #include "bridge.h"
 #include "config.h"
+#include "pages/theme.h"
 #include "prefs_window.h"
+#include "slider_row.h"
 #include "theme.h"
 #include "theme_import.h"
 
@@ -178,6 +183,48 @@ int main(int argc, char **argv) {
             saveThemeFile("linkcopy", resolveThemeToml("linkpack"), "linkpack");
         CHECK(!refused.ok);
         CHECK(!std::filesystem::exists(themesDir() / "linkcopy" / "assets" / "panel.png"));
+    }
+
+    // The Theme page's metric/chart/meter controls write the theme document.
+    auto *themePage = window.findChild<ThemePage *>();
+    CHECK(themePage != nullptr);
+    if (themePage) {
+        auto *padding = themePage->findChild<QSpinBox *>(
+            QStringLiteral("theme.metrics.panel_padding"));
+        auto *gridOpacity = themePage->findChild<SliderRow *>(
+            QStringLiteral("theme.graph.grid_opacity"));
+        auto *style = themePage->findChild<QComboBox *>(QStringLiteral("theme.meter.style"));
+        CHECK(padding != nullptr);
+        CHECK(gridOpacity != nullptr);
+        CHECK(style != nullptr);
+        if (padding) {
+            padding->setValue(9);
+            window.applyNow();
+            CHECK_EQ(controller.theme().metrics.panelPadding, 9);
+        }
+        if (gridOpacity) {
+            // SliderRow::setValue is silent (programmatic); drive the inner
+            // slider so the page's valueChanged path runs as for a user.
+            auto *slider = gridOpacity->findChild<QSlider *>();
+            CHECK(slider != nullptr);
+            if (slider) {
+                slider->setValue(50);
+                window.applyNow();
+                CHECK(controller.theme().graph.gridOpacity == 0.5);
+            }
+        }
+        if (style) {
+            const int flat = style->findData(QStringLiteral("flat"));
+            CHECK(flat >= 0);
+            QMetaObject::invokeMethod(style, "activated", Qt::DirectConnection,
+                                      Q_ARG(int, flat));
+            window.applyNow();
+            CHECK(controller.theme().meter.style == MeterStyle::Flat);
+        }
+        // A reload re-reads the active theme document, including the edits.
+        themePage->reload();
+        if (padding)
+            CHECK_EQ(padding->value(), 9);
     }
 
     // ---- krellix import ---------------------------------------------------

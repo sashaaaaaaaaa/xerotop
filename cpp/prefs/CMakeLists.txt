@@ -31,6 +31,9 @@ add_library(xerotop_prefs STATIC
 set_target_properties(xerotop_prefs PROPERTIES AUTOMOC ON AUTOUIC ON AUTORCC ON)
 
 target_include_directories(xerotop_prefs PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+# `cpp` lets pages include the common schema headers unambiguously (a page's
+# own theme.h would otherwise shadow cpp/common/theme.h).
+target_include_directories(xerotop_prefs PRIVATE "${CMAKE_SOURCE_DIR}/cpp")
 target_link_libraries(xerotop_prefs PUBLIC
     xerotop_common
     xerotop_bar

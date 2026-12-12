@@ -21,6 +21,8 @@
 
 #include <vector>
 
+#include <common/theme.h>
+
 #include "slider_row.h"
 #include "bridge.h"
 #include "prefs_window.h"
@@ -133,6 +135,97 @@ ThemePage::ThemePage(PrefsWindow *window, QWidget *parent) : PrefsPage(window, p
     m_graphOpacity = new SliderRow(0.0, 1.0, 0.01, 2);
     form->addRow(tr("Graph background opacity"), m_graphOpacity);
 
+    // ---- appearance metrics, chart and meter -----------------------------
+    const Theme defaults;
+    const auto addSection = [form](const QString &title) {
+        auto *separator = new QFrame;
+        separator->setFrameShape(QFrame::HLine);
+        separator->setFrameShadow(QFrame::Sunken);
+        form->addRow(separator);
+        auto *heading = new QLabel(title);
+        QFont font = heading->font();
+        font.setBold(true);
+        heading->setFont(font);
+        form->addRow(heading);
+    };
+    const auto addMetric = [this, form](const QString &label, const char *path, int minimum,
+                                        int maximum, int fallback, bool pixels,
+                                        const QString &special = QString(),
+                                        const QString &tip = QString()) {
+        auto *spin = new QSpinBox;
+        spin->setRange(minimum, maximum);
+        spin->setObjectName(QStringLiteral("theme.") + qs(std::string(path)));
+        if (pixels)
+            spin->setSuffix(tr(" px"));
+        if (!special.isEmpty())
+            spin->setSpecialValueText(special);
+        if (!tip.isEmpty())
+            spin->setToolTip(tip);
+        connect(spin, &QSpinBox::valueChanged, this, [this, path](int value) {
+            if (loading())
+                return;
+            m_window->themeDoc().setInt(path, value);
+            m_window->themeEdited();
+        });
+        form->addRow(label, spin);
+        m_metricSpins.push_back({spin, std::string(path), fallback});
+    };
+
+    addSection(tr("Appearance metrics"));
+    addMetric(tr("Panel padding"), "metrics.panel_padding", 0, 32,
+              defaults.metrics.panelPadding, true);
+    addMetric(tr("Panel spacing"), "metrics.panel_spacing", 0, 32,
+              defaults.metrics.panelSpacing, true);
+    addMetric(tr("Row spacing"), "metrics.row_spacing", 0, 64,
+              defaults.metrics.rowSpacing, true);
+    addMetric(tr("Meter height"), "metrics.meter_height", 0, 64,
+              defaults.metrics.meterHeight, true, tr("use bar thickness"),
+              tr("0 uses the bar's meter thickness."));
+    addMetric(tr("Chart height"), "metrics.chart_height", 1, 512,
+              defaults.metrics.chartHeight, true);
+    addMetric(tr("Chart grid lines"), "metrics.chart_grid_lines", 0, 32,
+              defaults.metrics.chartGridLines, false, tr("off"));
+    addMetric(tr("Chart grid width"), "metrics.chart_grid_width", 1, 8,
+              defaults.metrics.chartGridWidth, true);
+    addMetric(tr("Icon width"), "metrics.icon_width", 0, 64, defaults.metrics.iconWidth, true,
+              tr("auto"), tr("0 sizes icons from the label font."));
+    addMetric(tr("Panel border"), "metrics.panel_border", 0, 16,
+              defaults.metrics.panelBorder, true, tr("off"));
+
+    addSection(tr("Chart"));
+    m_gridColor = new ColorSwatch(parseColor(qs(defaults.graph.gridColor)));
+    m_gridColor->setObjectName(QStringLiteral("theme.graph.grid_color"));
+    form->addRow(tr("Grid colour"), m_gridColor);
+    m_gridOpacity = new SliderRow(0.0, 1.0, 0.01, 2);
+    m_gridOpacity->setObjectName(QStringLiteral("theme.graph.grid_opacity"));
+    form->addRow(tr("Grid opacity"), m_gridOpacity);
+    m_lineWidth = new QSpinBox;
+    m_lineWidth->setRange(1, 8);
+    m_lineWidth->setSuffix(tr(" px"));
+    m_lineWidth->setObjectName(QStringLiteral("theme.graph.line_width"));
+    form->addRow(tr("Line width"), m_lineWidth);
+    m_fillOpacity = new SliderRow(0.0, 1.0, 0.01, 2);
+    m_fillOpacity->setObjectName(QStringLiteral("theme.graph.fill_opacity"));
+    form->addRow(tr("Fill opacity"), m_fillOpacity);
+
+    addSection(tr("Meter"));
+    m_meterStyle = new QComboBox;
+    m_meterStyle->setObjectName(QStringLiteral("theme.meter.style"));
+    m_meterStyle->addItem(tr("Glossy"), QStringLiteral("glossy"));
+    m_meterStyle->addItem(tr("Flat"), QStringLiteral("flat"));
+    m_meterStyle->addItem(tr("Krell"), QStringLiteral("krell"));
+    form->addRow(tr("Style"), m_meterStyle);
+    m_trackColor = new ColorSwatch(parseColor(qs(defaults.meter.track)));
+    m_trackColor->setObjectName(QStringLiteral("theme.meter.track"));
+    form->addRow(tr("Track colour"), m_trackColor);
+    m_trackOpacity = new SliderRow(0.0, 1.0, 0.01, 2);
+    m_trackOpacity->setObjectName(QStringLiteral("theme.meter.track_opacity"));
+    form->addRow(tr("Track opacity"), m_trackOpacity);
+    m_indicatorColor = new ColorSwatch(parseColor(qs(defaults.green)));
+    m_indicatorColor->setObjectName(QStringLiteral("theme.meter.indicator"));
+    m_indicatorColor->setToolTip(tr("Leave untouched to follow the series colour."));
+    form->addRow(tr("Indicator colour"), m_indicatorColor);
+
     auto *separator2 = new QFrame;
     separator2->setFrameShape(QFrame::HLine);
     separator2->setFrameShadow(QFrame::Sunken);
@@ -149,8 +242,9 @@ ThemePage::ThemePage(PrefsWindow *window, QWidget *parent) : PrefsPage(window, p
     saveButton->setToolTip(tr("Write palette + fonts to themes/<name>.toml"));
     auto *savePanelsButton = new QPushButton(tr("Save + panel colours"));
     savePanelsButton->setToolTip(
-        tr("Also bundle the current sensor colours and header buttons, so selecting\n"
-           "this theme restores the whole look"));
+        tr("Also bundle the current sensor colours and header buttons.\n"
+           "Selecting this theme later overwrites the config's sensor colours\n"
+           "and header buttons; distributable presets should use Save theme."));
     saveLayout->addWidget(saveButton);
     saveLayout->addWidget(savePanelsButton);
     form->addRow(tr("Save as"), saveRow);
@@ -198,6 +292,51 @@ ThemePage::ThemePage(PrefsWindow *window, QWidget *parent) : PrefsPage(window, p
         if (loading())
             return;
         m_window->themeDoc().setDouble("graph_background_opacity", value);
+        m_window->themeEdited();
+    });
+    const auto bindThemeSwatch = [this](ColorSwatch *swatch, const char *path) {
+        connect(swatch, &ColorSwatch::picked, this, [this, path](const QColor &current) {
+            if (loading())
+                return;
+            const QColor chosen =
+                QColorDialog::getColor(current, this, tr("Choose theme colour"));
+            if (!chosen.isValid())
+                return;
+            m_window->themeDoc().setString(path, chosen.name());
+            m_window->themeEdited();
+        });
+    };
+    bindThemeSwatch(m_gridColor, "graph.grid_color");
+    bindThemeSwatch(m_trackColor, "meter.track");
+    bindThemeSwatch(m_indicatorColor, "meter.indicator");
+    connect(m_gridOpacity, &SliderRow::valueChanged, this, [this](double value) {
+        if (loading())
+            return;
+        m_window->themeDoc().setDouble("graph.grid_opacity", value);
+        m_window->themeEdited();
+    });
+    connect(m_lineWidth, &QSpinBox::valueChanged, this, [this](int value) {
+        if (loading())
+            return;
+        m_window->themeDoc().setInt("graph.line_width", value);
+        m_window->themeEdited();
+    });
+    connect(m_fillOpacity, &SliderRow::valueChanged, this, [this](double value) {
+        if (loading())
+            return;
+        m_window->themeDoc().setDouble("graph.fill_opacity", value);
+        m_window->themeEdited();
+    });
+    connect(m_meterStyle, &QComboBox::activated, this, [this](int index) {
+        if (loading() || index < 0)
+            return;
+        m_window->themeDoc().setString("meter.style", m_meterStyle->itemData(index).toString());
+        m_window->themeEdited();
+    });
+    connect(m_trackOpacity, &SliderRow::valueChanged, this, [this](double value) {
+        if (loading())
+            return;
+        m_window->themeDoc().setDouble("meter.track_opacity", value);
         m_window->themeEdited();
     });
     connect(saveButton, &QPushButton::clicked, this, [this] { saveTheme(false); });
@@ -269,6 +408,28 @@ void ThemePage::reload() {
     }
 
     m_graphOpacity->setValue(theme.getDouble("graph_background_opacity", 0.25));
+
+    const Theme defaults;
+    for (const MetricSpin &metric : m_metricSpins) {
+        metric.spin->setValue(
+            static_cast<int>(theme.getInt(metric.path, metric.fallback)));
+    }
+
+    m_gridColor->setColor(
+        parseColor(theme.getString("graph.grid_color", qs(defaults.graph.gridColor))));
+    m_gridOpacity->setValue(theme.getDouble("graph.grid_opacity", defaults.graph.gridOpacity));
+    m_lineWidth->setValue(
+        static_cast<int>(theme.getInt("graph.line_width", defaults.graph.lineWidth)));
+    m_fillOpacity->setValue(theme.getDouble("graph.fill_opacity", defaults.graph.fillOpacity));
+
+    const int styleIndex =
+        m_meterStyle->findData(theme.getString("meter.style", QStringLiteral("glossy")));
+    m_meterStyle->setCurrentIndex(styleIndex >= 0 ? styleIndex : 0);
+    m_trackColor->setColor(parseColor(theme.getString("meter.track", qs(defaults.meter.track))));
+    m_trackOpacity->setValue(
+        theme.getDouble("meter.track_opacity", defaults.meter.trackOpacity));
+    m_indicatorColor->setColor(parseColor(theme.getString(
+        "meter.indicator", theme.getString("green", qs(defaults.green)))));
 
     setLoading(false);
 }

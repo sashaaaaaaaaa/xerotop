@@ -3,6 +3,9 @@
 #include <QString>
 #include <QWidget>
 
+#include <string>
+#include <vector>
+
 #include "page.h"
 
 class QComboBox;
@@ -28,6 +31,12 @@ public:
     void reload() override;
 
 private:
+    struct MetricSpin {
+        QSpinBox *spin = nullptr;
+        std::string path;
+        int fallback = 0;
+    };
+
     void refreshNames();
     void chooseFont();
     void saveTheme(bool withPanels);
@@ -42,6 +51,15 @@ private:
     QGridLayout *m_grid = nullptr;
     std::vector<ColorSwatch *> m_swatches;
     SliderRow *m_graphOpacity = nullptr;
+    std::vector<MetricSpin> m_metricSpins;
+    ColorSwatch *m_gridColor = nullptr;
+    SliderRow *m_gridOpacity = nullptr;
+    QSpinBox *m_lineWidth = nullptr;
+    SliderRow *m_fillOpacity = nullptr;
+    QComboBox *m_meterStyle = nullptr;
+    ColorSwatch *m_trackColor = nullptr;
+    SliderRow *m_trackOpacity = nullptr;
+    ColorSwatch *m_indicatorColor = nullptr;
     QLineEdit *m_name = nullptr;
     QLabel *m_surfaceNote = nullptr;
 };
